@@ -1,0 +1,40 @@
+package cinnabar:extension@0.1.0;
+
+// Only the parts of Cinnabar's component interface used by CinnaClick.
+interface player-state {
+    record item {
+        identifier: option<string>,
+        network-id: s32,
+        metadata: u32,
+        count: u16,
+        block: bool,
+        damage: option<u32>,
+        max-durability: option<u32>,
+    }
+    record slot { known: bool, item: option<item> }
+    record equipment {
+        session: u64,
+        dimension: s32,
+        selected-slot: option<u8>,
+        inventory: list<slot>,
+        armor: list<slot>,
+        offhand: slot,
+    }
+    record revisions { session: u64, dimension: s32, equipment: u64, effects: u64 }
+    read-revisions: func() -> result<option<revisions>, string>;
+    read-equipment: func() -> result<option<equipment>, string>;
+}
+interface clock {
+    record local-time { unix-ms: u64, utc-offset-seconds: s32 }
+    read-local-time: func() -> result<local-time, string>;
+}
+interface settings {
+    save: func(json: string) -> result<_, string>;
+}
+world hand {
+    import player-state;
+    import clock;
+    import settings;
+    export init: func();
+    export frame: func();
+}

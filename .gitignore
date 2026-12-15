@@ -1,0 +1,23 @@
+# Desktop preferences
+*.ini
+*.settings.json
+
+# Build outputs
+/build*/
+/out/
+/dist/
+/CinnaClickHand.wasm
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.zip
+
+# IDEs and test tools
+.vs/
+.vscode/
+.idea/
+.venv/
+__pycache__/
+*.pyc
+CMakeUserPresets.json
