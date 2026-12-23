@@ -1,0 +1,8 @@
+{
+  "allowed_modules": [
+    "@minecraft/common",
+    "@minecraft/server",
+    "@minecraft/server-gametest",
+    "@minecraft/server-net"
+  ]
+}

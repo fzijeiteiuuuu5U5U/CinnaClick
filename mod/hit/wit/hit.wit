@@ -1,0 +1,75 @@
+package cinnabar:extension@0.1.0;
+
+interface player-state {
+    record world-observation {
+        session: u64, %world: string, dimension: s32, position: tuple<f32, f32, f32>,
+        alive: bool, runtime-id: u64,
+    }
+    record motion {
+        session: u64, dimension: s32, yaw: f32, pitch: f32,
+        velocity: tuple<f32, f32, f32>, on-ground: bool,
+    }
+    read-motion: func() -> result<option<motion>, string>;
+    record bounds { min: tuple<f32, f32, f32>, max: tuple<f32, f32, f32> }
+    record actor {
+        session: u64, dimension: s32, runtime-id: u64, player: bool,
+        position: tuple<f32, f32, f32>, boxes: list<bounds>, name: string,
+        identifier: string, yaw: f32, pitch: f32, pickable: bool,
+        hittable: option<bool>,
+        look-origin: option<tuple<f32, f32, f32>>, look-direction: option<tuple<f32, f32, f32>>,
+        invisible: bool, sneaking: bool, hurt: bool, health: option<f32>,
+    }
+    record observed-actor { actor: actor, max-health: option<f32>, unique-id: s64 }
+    record actor-life { life: u64, dead: bool }
+    enum combat-kind { attack-admitted, hurt, death, totem }
+    record combat-event {
+        sequence: u64, session: u64, dimension: s32, kind: combat-kind,
+        local: bool, player: bool, runtime-id: u64, distance: option<f32>,
+        position: tuple<f32, f32, f32>,
+    }
+    read-combat: func(after: u64, limit: u32) -> result<list<combat-event>, string>;
+    read-combat-lives: func(sequences: list<u64>) -> result<list<option<u64>>, string>;
+    read-world: func() -> result<option<world-observation>, string>;
+    read-actors-limited: func(limit: u32) -> result<list<observed-actor>, string>;
+    read-actor-lives: func(runtime-ids: list<u64>) -> result<list<option<actor-life>>, string>;
+}
+interface clock {
+    record local-time { unix-ms: u64, utc-offset-seconds: s32 }
+    read-local-time: func() -> result<local-time, string>;
+}
+interface settings {
+    save: func(json: string) -> result<_, string>;
+}
+interface panel {
+    record event { id: string, value: f32 }
+}
+interface input {
+    use panel.{event};
+    record controls {
+        seconds: f32, focused: bool, gameplay: bool, panel-open: bool,
+        keys-pressed: list<string>, keys-held: list<string>, keys-admitted: list<string>,
+        events: list<event>, pointer: option<tuple<f32, f32>>, wheel: f32,
+    }
+    record selection {
+        keys-pressed: option<list<string>>, keys-held: option<list<string>>,
+        keys-admitted: option<list<string>>, events: bool,
+    }
+    read-selected-controls: func(selection: selection) -> result<controls, string>;
+}
+interface server-policy {
+    record policy {
+        revision: u64, disabled-modules: list<string>, disabled-features: list<string>,
+        reason: option<string>,
+    }
+    read: func() -> policy;
+    revision: func() -> u64;
+}
+world hit {
+    import player-state;
+    import input;
+    import clock;
+    import settings;
+    import server-policy;
+    export init: func();
+    export frame: func();
+}

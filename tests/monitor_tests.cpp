@@ -8,6 +8,24 @@ using namespace cinnaclick;
 namespace fs=std::filesystem;
 
 int wmain(int argc,wchar_t** argv) {
+    if(argc==2 && std::wstring_view(argv[1])==L"--live-hit") {
+        const auto mods=fs::path(_wgetenv(L"LOCALAPPDATA"))/L"Cinnabar"/L"mods";
+        const auto file=mods/L"CinnaClickHit.settings.json";
+        if(!fs::exists(file)) return 21;
+        const auto start=fs::last_write_time(file);
+        HandMonitor monitor;
+        if(!monitor.start(mods.wstring())) return 22;
+        const auto timeout=GetTickCount64()+9000;
+        while(GetTickCount64()<timeout) {
+            if(WaitForSingleObject(monitor.event(),250)!=WAIT_OBJECT_0) continue;
+            const auto phase=monitor.hit().signal;
+            if(phase!=Hit::Unavailable && fs::last_write_time(file)>start) {
+                std::printf("PASS: live observer, phase=%u, slot=%u.\n",unsigned(phase),monitor.current().slot);
+                return 0;
+            }
+        }
+        return 23;
+    }
     if(argc==2 && std::wstring_view(argv[1])==L"--live") {
         const auto mods=fs::path(_wgetenv(L"LOCALAPPDATA"))/L"Cinnabar"/L"mods";
         HandMonitor monitor;
@@ -22,10 +40,11 @@ int wmain(int argc,wchar_t** argv) {
     const auto folder=fs::temp_directory_path()/(L"CinnaClickTest-"+std::to_wstring(GetCurrentProcessId()));
     if(!fs::create_directory(folder)) return 1;
     const auto file=folder/L"CinnaClickHand.settings.json",tmp=folder/L"next.tmp";
+    const auto hitFile=folder/L"CinnaClickHit.settings.json";
     struct Cleanup {
-        fs::path file,tmp,folder;
-        ~Cleanup(){std::error_code ec;fs::remove(file,ec);fs::remove(tmp,ec);fs::remove(folder,ec);}
-    } cleanup{file,tmp,folder};
+        fs::path file,tmp,folder,hit;
+        ~Cleanup(){std::error_code ec;fs::remove(file,ec);fs::remove(tmp,ec);fs::remove(hit,ec);fs::remove(folder,ec);}
+    } cleanup{file,tmp,folder,hitFile};
     HandMonitor monitor;
     if(!monitor.start(folder.wstring()) || monitor.current().slot) return 2;
     auto publish=[&](const char* json,bool stale=false){
@@ -49,6 +68,17 @@ int wmain(int argc,wchar_t** argv) {
     if(!publish(R"({"hand":1,"slot":6})") || !wait(Hand::Other,6)) return 11;
     if(!publish(R"({"hand":1})") || !wait(Hand::Unknown)) return 12;
     if(!publish(R"({"hand":0,"slot":7})") || !wait(Hand::Unknown,7)) return 13;
+    FILETIME stamp{};GetSystemTimeAsFileTime(&stamp);
+    const auto ms=timeMs(stamp)-HitSample::epochDelta;
+    {std::ofstream stream(tmp);stream<<R"({"hit":2,"seq":47,"ms":)"<<ms<<"}";}
+    if(!MoveFileExW(tmp.c_str(),hitFile.c_str(),MOVEFILE_REPLACE_EXISTING)) return 14;
+    const auto until=GetTickCount64()+500;
+    while(!monitor.hit().open(false) && GetTickCount64()<until) WaitForSingleObject(monitor.event(),10);
+    if(monitor.hit().sequence!=47 || monitor.current().slot!=7) return 15;
+    if(!fs::remove(hitFile)) return 16;
+    const auto stop=GetTickCount64()+500;
+    while(monitor.hit().open(false) && GetTickCount64()<stop) WaitForSingleObject(monitor.event(),10);
+    if(monitor.hit().open(false)) return 17;
     if(!fs::remove(file) || !wait(Hand::Unknown)) return 10;
     std::puts("PASS: file monitor, replacement, expiry, process age, malformed and missing state.");
     return 0;

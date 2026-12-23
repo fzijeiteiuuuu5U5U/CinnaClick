@@ -1,0 +1,50 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "CinnaClick First Hit Bench",
+    "description": "Mesure des ouvertures de duel par tick serveur",
+    "uuid": "041ad0d9-78ec-47de-a209-5c66ba01e941",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      70
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "8a297875-0062-4c36-8482-e53417ae3498",
+      "version": [1, 0, 0]
+    },
+    {
+      "type": "script",
+      "language": "javascript",
+      "entry": "scripts/main.js",
+      "uuid": "ce238698-72b3-4f4d-95f7-bdba13e52cf2",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    },
+    {
+      "module_name": "@minecraft/server-gametest",
+      "version": "1.0.0-beta"
+    },
+    {
+      "module_name": "@minecraft/server-net",
+      "version": "1.0.0-beta"
+    }
+  ]
+}

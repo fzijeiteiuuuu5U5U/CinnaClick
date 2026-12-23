@@ -7,6 +7,8 @@
 /out/
 /dist/
 /CinnaClickHand.wasm
+/CinnaClickHit.wasm
+/mod/hit/target/
 *.exe
 *.obj
 *.pdb

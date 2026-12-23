@@ -1,0 +1,53 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include <commctrl.h>
+201 RCDATA "report.html"
+
+202 DIALOGEX 0, 0, 268, 208
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Smart Clicking"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Temps de dégâts restant, de 10 à 0 ticks", -1, 12, 9, 244, 13
+    LTEXT "Minimum", -1, 148, 29, 48, 12
+    LTEXT "Maximum", -1, 208, 29, 48, 12
+    LTEXT "Seuil bas exclu", -1, 12, 47, 128, 13
+    EDITTEXT 300, 149, 44, 43, 16, ES_NUMBER | ES_CENTER
+    EDITTEXT 301, 209, 44, 43, 16, ES_NUMBER | ES_CENTER
+    LTEXT "Seuil haut inclus", -1, 12, 68, 128, 13
+    EDITTEXT 302, 149, 65, 43, 16, ES_NUMBER | ES_CENTER
+    EDITTEXT 303, 209, 65, 43, 16, ES_NUMBER | ES_CENTER
+    LTEXT "Durée max. (10 = sans limite)", -1, 12, 89, 134, 13
+    EDITTEXT 304, 149, 86, 43, 16, ES_NUMBER | ES_CENTER
+    EDITTEXT 305, 209, 86, 43, 16, ES_NUMBER | ES_CENTER
+    LTEXT "Probabilité par dégât (%)", -1, 12, 111, 178, 13
+    EDITTEXT 306, 209, 108, 43, 16, ES_NUMBER | ES_CENTER
+    AUTOCHECKBOX "Smart HurtTime", 307, 12, 133, 242, 14
+    LTEXT "Les seuils sont tirés une fois par flash de dégâts.", -1, 12, 151, 244, 17
+    PUSHBUTTON "Défauts Skid", 308, 12, 177, 80, 20, BS_OWNERDRAW
+    PUSHBUTTON "Annuler", IDCANCEL, 110, 177, 65, 20, BS_OWNERDRAW
+    PUSHBUTTON "Appliquer", IDOK, 182, 177, 70, 20, BS_OWNERDRAW
+END
+
+203 DIALOGEX 0, 0, 300, 262
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Drag Click · Clic gauche"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Aperçu sur une seconde", -1, 14, 10, 146, 13
+    RTEXT "", 417, 158, 10, 128, 13
+    CONTROL "", 416, "STATIC", SS_OWNERDRAW, 14, 26, 272, 35
+    LTEXT "Pic de la rafale", -1, 14, 70, 165, 12
+    RTEXT "", 413, 184, 70, 102, 12
+    CONTROL "", 410, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 12, 83, 276, 19
+    LTEXT "Clics par rafale", -1, 14, 108, 165, 12
+    RTEXT "", 414, 184, 108, 102, 12
+    CONTROL "", 411, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 12, 121, 276, 19
+    LTEXT "Pause entre les rafales", -1, 14, 146, 165, 12
+    RTEXT "", 415, 184, 146, 102, 12
+    CONTROL "", 412, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 12, 159, 276, 19
+    LTEXT "Aperçu hors combat. Perfect Hit peut interrompre une pause pour avancer le premier coup ou viser la reprise à 460 ms. Smart Clicking peut filtrer des clics.", -1, 14, 185, 272, 35
+    PUSHBUTTON "Par défaut", 418, 14, 229, 77, 21, BS_OWNERDRAW
+    PUSHBUTTON "Annuler", IDCANCEL, 139, 229, 69, 21, BS_OWNERDRAW
+    PUSHBUTTON "Appliquer", IDOK, 216, 229, 70, 21, BS_OWNERDRAW
+END

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>CinnaClick · Comparaison de combat</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0f151f;color:#edf4fe;font:15px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}main{max-width:980px;width:94%;margin:24px auto 40px}header,.row,.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #2b3c55;padding-bottom:16px}header b{letter-spacing:2px;color:#7be7c9}.tools{display:flex;gap:8px;align-items:center}h1{font-size:clamp(25px,4vw,36px);line-height:1.15;letter-spacing:-.7px;margin:26px 0 10px}p{margin:6px 0 12px}.muted,small,footer{color:#afc3d9}section,article{background:#172231;border:1px solid #2a394f;padding:18px;border-radius:12px}section{margin:14px 0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}h2{font-size:17px;margin:0 0 8px}article{border-top:3px solid var(--ink)}.big{font-size:34px;font-weight:650;line-height:1.2;color:var(--ink)}dl{margin-bottom:0}dl div{display:flex;justify-content:space-between;border-top:1px solid #2c394b;padding:6px 0;gap:10px}dt{color:#bed1e3}dd{margin:0;font-weight:600;white-space:nowrap}button,.pick,select{font:inherit;background:#243550;color:#e4ecfc;border:1px solid #3a4e6a;padding:7px 12px;border-radius:6px;cursor:pointer}.pick{color:#7be7c9}.pick:focus-within{outline:2px solid #7be7c9}.pick input{position:absolute;width:1px;opacity:0}select{margin-left:7px}.row{margin:20px 0 16px}.notice{font-size:15px;color:#ffd2a1;margin:10px 0}.track{overflow:auto;max-height:300px}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;padding:7px;font-size:14px;border-bottom:1px solid #2c394b}th{position:sticky;top:0;background:#1d2b3e}tr.mark{color:#7be7c9}footer{font-size:13px}.legend{justify-content:space-between}.legend small{font-size:13px}.h{color:#7be7c9}details{margin-top:8px}summary{cursor:pointer} @media(max-width:680px){.grid{grid-template-columns:1fr}section,article{padding:14px}select{max-width:64vw}}
+</style>
+<main>
+<header><b>CINNACLICK 1.9.0</b><div class="tools"><button id="reset">Session actuelle</button><label class="pick">Charger des CSV<input type="file" id="files" accept=".csv" multiple></label></div></header>
+<h1>Effet de Perfect Hit</h1>
+<div class="row"><label>Mode du clic gauche<select id="pattern"></select></label><label>Smart Clicking<select id="smart"></select></label></div>
+<p class="muted" id="status"></p>
+<div class="row"><label>Plage gauche<select id="rates"></select></label><label>Comparer<select id="lead"><option value="split">Anticipation seule</option><option value="all">Perfect Hit · tous les essais</option><option value="1">Perfect Hit avec anticipation</option><option value="0">Perfect Hit sans anticipation</option></select></label></div>
+<div class="grid"><article id="off" style="--ink:#a9c8ff"></article><article id="on" style="--ink:#7be7c9"></article></div>
+<section><h2 id="diff"></h2><p id="advice"></p><div id="warning" class="notice"></div>
+<details><summary>Comment lire les résultats</summary>
+<p>Le mode « Anticipation seule » conserve les séries où Perfect Hit est coché. Un échange est continu si aucun intervalle entre attaques admises ne dépasse 100 ms entre les deux signaux de dégâts, y compris au début et à la fin. La couverture indique la proportion de ces échanges contenant un clic entre 450 ms incluses et 480 ms exclues après le premier signal. Un clic préparatoire avance une répétition pour laisser au moins 50 ms avant le clic visé.</p>
+<p>On compare les intervalles entre deux signaux de dégâts sur la même cible, dans la même période de jeu. Un changement de cible, de case ou de réglage, une mort, une rupture de données ou plus de 2 secondes entre signaux séparent les séries. Des événements dans le même relevé n’ont pas d’intervalle mesurable.</p>
+<p>Seules les attaques admises par le client dans les 500 ms suivant un clic gauche enregistré sont comptées. Un signal sur la cible est retenu s’il suit une telle attaque de 2 secondes au plus. Les dégâts reçus couvrent toute la période où l’auto est activé en jeu. Le jeu ne fournit ici ni l’auteur des dégâts ni leur montant. Les clics physiques et les répétitions viennent de Windows. Les événements de combat sont datés au premier relevé de Cinnabar, avec une précision limitée par les images du jeu.</p>
+<p>Garde la même plage de CPS, le même adversaire et des durées proches. Alterne plusieurs essais avec et sans Perfect Hit. Une médiane plus basse correspond à des signaux plus rapprochés. Elle ne prouve pas à elle seule une amélioration.</p></details></section>
+<section><h2>Premier coup sur joueur</h2><p class="muted">Depuis la version 1.7.1, Perfect Hit inclut automatiquement l’avance à l’ouverture. Les anciens journaux conservent leurs réglages. Une ouverture commence après 3 secondes sans attaque admise sur un joueur, ou après une mort. Le résultat client estime l’ordre des dégâts. Deux signaux espacés de 50 ms ou moins donnent une ouverture indéterminée.</p><div class="track"><table><thead><tr><th>Ouverture</th><th>Perfect Hit</th><th>CPS</th><th>Gagnées</th><th>Perdues</th><th>Indéterminées</th><th>Gagnées / décidées</th></tr></thead><tbody id="openings"></tbody></table></div></section>
+<section><div class="legend"><h2>Derniers événements</h2><small>Heure locale · 150 lignes au maximum</small></div>
+<div class="track"><table><thead><tr><th>Heure</th><th>Mode</th><th>Événement</th><th>Case</th><th>Cible</th><th>Avance</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>Rapport local figé à l’ouverture. Reclique sur Comparer pour actualiser la session. Charger des CSV remplace la sélection courante et permet de comparer plusieurs sessions. Les fichiers restent sur cet appareil.</footer></main>
+<script type="text/plain" id="csv">{{CSV}}</script>
+<script>
+'use strict';
+const names={start:"Début",stop:"Fin",left_press:"Appui gauche",left_repeat:"Répétition gauche",left_advanced:"Clic avancé",left_lead:"Clic anticipé",right_press:"Appui droit",right_repeat:"Répétition droite",attack:"Attaque admise",hurt_target:"Dégâts sur la cible",hurt_self:"Dégâts reçus",death_target:"Mort de la cible",death_self:"Mort du joueur",gap:"Rupture du relevé"};
+Object.assign(names,{left_first:"Clic avancé à l’ouverture",attack_open:"Ouverture sur joueur",player_entry:"Joueur sous le viseur"});
+names.left_prepare="Clic préparatoire";
+names.smart_filtered="Répétition filtrée";
+names.drag_release="Fin du maintien";
+names.hold_release="Fin du maintien";
+names.cps_limited="CPS Limiter · gauche écarté";
+names.right_limited="CPS Limiter · droit écarté";
+function parseCSV(text,file){
+ const lines=text.trim().split(/\r?\n/);
+ const header=lines.shift();
+ const base="utc_ms;run;event;perfect_hit;anticipate;slot;cps_min;cps_max;target;distance_cm;advance_us;sequence;phase";
+ const first=base+";first_hit";
+ const current=first+";smart_clicking;smart_chance;smart_start_min;smart_start_max;smart_end_min;smart_end_max;smart_duration_min;smart_duration_max;smart_hurttime";
+ const dragHeader=current+";drag_click;drag_peak;drag_length;drag_pause_ms";
+ const limitHeader=dragHeader+";cps_limit";
+ if(![base,first,current,dragHeader,limitHeader].includes(header))throw Error("Format de journal inconnu.");
+ const extended=header!==base,columns=header.split(";").length;
+ return lines.map((line,i)=>{
+  const p=line.split(';');
+  if(p.length!==columns||!Object.hasOwn(names,p[2])||p.some((v,j)=>j!==2&&(!/^\d+$/.test(v)||!Number.isSafeInteger(+v))))throw Error("Ligne invalide dans le journal.");
+  const [ms,run,,on,lead,slot,min,max,target,cm,us,seq,phase]=p.map(Number);
+  if(ms>8640000000000000||(extended&&Number(p[13])>1)||on>1||lead>1||slot>9||max>40||min<1||min>max)throw Error("Valeur de journal hors plage.");
+  if(columns>=23 && (+p[14]>1||+p[15]>100||p.slice(16,22).some(n=>+n>10)||+p[22]>1))throw Error("Réglages Smart Clicking hors plage.");
+  if(columns>=27 && (+p[23]>1||+p[24]<25||+p[24]>40||+p[25]<3||+p[25]>10||+p[26]<70||+p[26]>450))throw Error("Réglages Drag Click hors plage.");
+  if(+p[27]>40)throw Error("Limite de CPS hors plage.");
+  const smart=+p[14]===1?"ON · "+p[15]+" % · "+p[16]+"–"+p[17]+" / "+p[18]+"–"+p[19]+" · max "+p[20]+"–"+p[21]+(+p[22]?" · adaptatif":""):"OFF";
+  const drag=+p[23]===1;
+  const pattern=(drag?"Drag Click · "+p[24]+" CPS · "+p[25]+" clics · "+p[26]+" ms":"Classique")+(+p[27]?" · plafond "+p[27]+" CPS":"");
+  return {ms,run:file+"-"+run,kind:p[2],on,lead,slot,rate:drag?"Pic "+p[24]:min+"–"+max,target,cm,us,seq,phase,i,first:extended?+p[13]:null,smart,pattern};
+ });
+}
+const med=a=>{if(!a.length)return null;const v=a.slice().sort((x,y)=>x-y),n=v.length;return (v[Math.floor((n-1)/2)]+v[Math.floor(n/2)])/2};
+function compute(data,rate,lead){
+ const row=()=>({clicks:0,limited:0,filtered:0,repeats:0,advanced:0,anticipated:0,prep:0,attacks:0,hurt:0,self:0,intervals:[],continuous:[],covered:0,aligned:0,advance:[],gaps:0,missing:0});
+ const stats=[row(),row()],runs=new Map(),shown=[];
+ for(const r of data){
+  if(r.kind.startsWith("right_")) continue;
+  if((rate!=="all"&&r.rate!==rate)||(lead==="split"?!r.on:(r.on&&lead!=="all"&&r.lead!==Number(lead))))continue;
+  const s=stats[lead==="split"?r.lead:r.on]; shown.push(r);
+  if(!runs.has(r.run))runs.set(r.run,{});
+  const t=runs.get(r.run);
+  if(r.kind==="smart_filtered"){s.filtered++;continue;}
+  if(r.kind==="cps_limited"){s.limited++;continue;}
+  if(r.kind.startsWith("left_")){
+   s.clicks++;t.click=r.ms;
+   if(r.phase===5||r.phase===4)s.missing++;
+   if(r.kind!=="left_press")s.repeats++;
+   if(r.us){s.advanced++;s.advance.push(r.us/1000)}
+   if(r.kind==="left_lead")s.anticipated++;
+   if(r.kind==="left_prepare")s.prep++;
+   if(r.ms-t.last>=450 && r.ms-t.last<480)t.covered=true;
+   if(r.ms-t.last>=450 && r.ms-t.last<=470)t.aligned=true;
+  }else if(r.kind==="attack"||r.kind==="attack_open"){
+   if(r.target!==t.target)t.last=undefined;
+   t.target=r.target;
+   t.attack=r.ms-t.click<=500?r.ms:undefined;
+   if(t.attack!==undefined){
+    s.attacks++;
+    if(t.last!==undefined){t.maxGap=Math.max(t.maxGap,r.ms-t.anchor);t.anchor=r.ms;}
+   }
+  }else if(r.kind==="hurt_target"&&t.target===r.target&&r.ms-t.attack<=2000){
+   s.hurt++;const dt=r.ms-t.last;
+   if(dt>0&&dt<=2000){
+    s.intervals.push(dt);
+    if(t.aligned)s.aligned++;
+    if(Math.max(t.maxGap,r.ms-t.anchor)<=100){
+     s.continuous.push(dt);if(t.covered)s.covered++;
+    }
+   }
+   t.last=t.anchor=r.ms;t.maxGap=0;t.covered=t.aligned=false;
+  }else if(r.kind==="hurt_self")s.self++;
+  else if(r.kind==="gap"||r.kind==="drag_release"||r.kind==="hold_release"||r.kind.startsWith("death_")){
+   if(r.kind==="gap")s.gaps++;
+   runs.delete(r.run);
+  }
+ }
+ return {stats,shown};
+}
+const el=id=>document.getElementById(id);
+let data=[],fileCount=1;
+function load(sources){
+ const all=sources.flatMap((v,i)=>parseCSV(v,i)).sort((a,b)=>a.ms-b.ms||a.i-b.i);
+ data=all;fileCount=sources.length;
+ const patterns=[...new Set(all.map(r=>r.pattern))];
+ el("pattern").replaceChildren(...patterns.map(pattern=>new Option(pattern,pattern)));
+ el("pattern").value=all.at(-1)?.pattern||"Classique";
+ selectPattern();
+}
+function selectPattern(){
+ const all=data.filter(r=>r.pattern===el("pattern").value);
+ const modes=[...new Set(all.map(r=>r.smart))];
+ el("smart").replaceChildren(...modes.map(mode=>new Option(mode,mode)));
+ el("smart").value=all.at(-1)?.smart||"OFF";
+ const rates=[...new Set(all.filter(r=>!r.kind.startsWith("right_")).map(r=>r.rate))];
+ el("rates").replaceChildren(...rates.map(x=>new Option(x+" CPS",x)),new Option("Toutes","all"));
+ el("lead").value=all.some(r=>r.on&&r.lead)&&all.some(r=>r.on&&!r.lead)?"split":"all";
+ el("rates").value=rates.at(-1)||"all";render();
+}
+const fmt=n=>n===null?"—":n.toLocaleString("fr-FR",{maximumFractionDigits:2});
+const millis=n=>n===null?"—":fmt(n)+" ms";
+function card(s,label){
+ const pairs=[["Intervalles mesurés",s.intervals.length],["Reprises à 450–470 ms",s.intervals.length?s.aligned+" / "+s.intervals.length:"—"],["Médiane en continu",millis(med(s.continuous))],["Couverture 450–480 ms",s.continuous.length?s.covered+" / "+s.continuous.length:"—"],["Clics gauches",s.clicks],["Répétitions",s.repeats],["Smart Clicking",s.filtered],["CPS Limiter",s.limited],["Clics avancés",s.advanced],["Dont préparation",s.prep],["Dont anticipation",s.anticipated],["Avance médiane",millis(med(s.advance))],["Attaques admises",s.attacks],["Dégâts sur la cible · signaux",s.hurt],["Dégâts reçus · signaux",s.self]];
+ return '<h2>'+label+'</h2><div class="big">'+millis(med(s.intervals))+'</div><small>Intervalle médian entre dégâts observés</small><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join("")+'</dl>';
+}
+function openingStats(rows){
+ const runs=new Map(),groups=new Map();
+ for(const r of rows){
+  if(!runs.has(r.run))runs.set(r.run,[]);
+  runs.get(r.run).push(r);
+ }
+ for(const events of runs.values()){
+  for(const [i,r] of events.entries()){
+   if(r.kind!=="attack_open" || r.first===null)continue;
+   const mode=r.on?(r.lead?"460 ms":"Activé"):"Désactivé";
+   const key=[r.first,mode,r.rate].join("/");
+   if(!groups.has(key))groups.set(key,{first:r.first,mode,rate:r.rate,win:0,loss:0,unknown:0});
+   let self=null,target=null,broken=false;
+   for(let j=i-1;j>=0 && events[j].ms>=r.ms-1000;j--){
+    const e=events[j];
+    if(e.kind==="gap"||e.kind.startsWith("death_")||e.kind==="attack_open")break;
+    if(e.kind==="hurt_self")self=e.ms;
+   }
+   for(let j=i+1;j<events.length && events[j].ms<=r.ms+1000;j++){
+    const e=events[j];
+    if(e.kind==="hurt_self" && self===null)self=e.ms;
+    if(e.kind==="hurt_target" && e.target===r.target && target===null)target=e.ms;
+    if(e.kind==="gap" || ((e.kind==="attack"||e.kind==="attack_open") && e.target!==r.target)){
+     broken=true;break;
+    }
+    const first=Math.min(self??Infinity,target??Infinity);
+    if(e.kind==="stop" || e.kind.startsWith("death_")){
+     if(e.ms-first<=50 || first===Infinity)broken=true;
+     break;
+    }
+   }
+   const end=events.at(-1).ms,first=Math.min(self??Infinity,target??Infinity);
+   const group=groups.get(key);
+   if(broken || !Number.isFinite(first) || end-first<=50 || (self!==null && target!==null && Math.abs(self-target)<=50))group.unknown++;
+   else if(target!==null && (self===null || target<self))group.win++;
+   else group.loss++;
+  }
+ }
+ return [...groups.values()];
+}
+function render(){
+ const {stats:[off,on],shown}=compute(data.filter(r=>r.pattern===el("pattern").value&&r.smart===el("smart").value),el("rates").value,el("lead").value);
+ const groups=openingStats(shown);
+ el("openings").innerHTML=groups.map(g=>{const decided=g.win+g.loss;
+  return "<tr>"+[g.first?"Assistée":"Standard",g.mode,g.rate,g.win,g.loss,g.unknown,decided?fmt(100*g.win/decided)+" %":"—"].map(v=>"<td>"+v+"</td>").join("")+"</tr>";
+ }).join("")||'<tr><td colspan="7">En attente d’une ouverture enregistrée avec CinnaClick 1.6.</td></tr>';
+ const split=el("lead").value==="split";
+ el("off").innerHTML=card(off,split?"Sans anticipation":"Sans Perfect Hit");el("on").innerHTML=card(on,split?"Avec anticipation":"Avec Perfect Hit");
+ const continuous=split && el("pattern").value==="Classique";
+ const a=med(continuous?off.continuous:off.intervals),b=med(continuous?on.continuous:on.intervals),diff=b-a;
+ el("status").textContent=fileCount+" fichier(s) · "+shown.length+" événements de jeu et de clic gauche dans la sélection.";
+ el("diff").textContent=a===null||b===null?"Comparaison en attente":diff===0?"Même intervalle médian":(split?(continuous?"En continu avec anticipation, ":"Avec anticipation, "):"Avec Perfect Hit, ")+millis(Math.abs(diff))+(diff<0?" de moins":" de plus")+" entre les signaux";
+ el("advice").textContent=a===null||b===null?"Joue une série dans chaque mode, avec au moins deux dégâts rapprochés sur la même cible. Garde l’auto et le journal actifs.": "Cette différence décrit les séries sélectionnées. Le serveur ne précise pas qui a infligé les dégâts.";
+ const flags=[];
+ if(el("pattern").value.startsWith("Drag Click"))flags.push("Les pauses entre rafales réduisent la couverture en continu. Le pic de CPS correspond à la rafale, la moyenne inclut les pauses.");
+ if(off.filtered+on.filtered)flags.push("Smart Clicking a écarté "+(off.filtered+on.filtered)+" répétitions. Les pauses de plus de 100 ms peuvent réduire le nombre d’intervalles classés en continu.");
+ if(off.gaps+on.gaps||off.missing+on.missing)flags.push("Des relevés manquent ou Perfect Hit était indisponible sur ce serveur.");
+ if(off.limited+on.limited)flags.push("CPS Limiter a écarté "+(off.limited+on.limited)+" répétitions du clic gauche.");
+ if(split)flags.push(continuous?"Perfect Hit actif dans les deux séries. L’écart compare les médianes en continu.":"Perfect Hit actif dans les deux séries. Les intervalles incluent les pauses.");
+ if(Math.min(...[off,on].map(s=>continuous?s.continuous.length:s.intervals.length))<10)flags.push("Échantillon limité pour au moins un mode.");
+ if(el("rates").value==="all"&&el("rates").options.length>2)flags.push("Plusieurs plages de CPS sont regroupées.");
+ el("warning").textContent=flags.join(" ");
+ el("rows").innerHTML=shown.slice(-150).reverse().map(r=>{
+  const d=new Date(r.ms),clock=d.toLocaleTimeString("fr-FR")+"."+String(d.getMilliseconds()).padStart(3,"0");
+  const values=[d.toLocaleDateString("fr-FR")+" "+clock,r.on?(r.lead?"Avec + anticipation":"Avec"):"Sans",names[r.kind],r.slot||"—",r.target?"#"+r.target:"—",r.us?millis(r.us/1000):"—"];
+  return '<tr class="'+(r.us?"mark":"")+'">'+values.map(x=>"<td>"+x+"</td>").join("")+"</tr>";
+ }).join("")||'<tr><td colspan="6">Aucun événement pour cette sélection.</td></tr>';
+}
+const initial=el("csv").textContent;
+el("smart").onchange=render;
+el("pattern").onchange=selectPattern;
+el("reset").onclick=()=>load([initial]);el("rates").onchange=el("lead").onchange=render;
+el("files").onchange=async e=>{try{const files=Array.from(e.target.files);if(files.length)load(await Promise.all(files.map(f=>f.text())))}catch(err){el("warning").textContent=err.message}finally{e.target.value=""}};
+load([initial]);
+</script></html>
