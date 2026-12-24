@@ -18,6 +18,7 @@ pub struct Feed {
     rows: VecDeque<[u64; 6]>,
     changed: bool,
     published: u64,
+    interrupted: bool,
 }
 
 impl Feed {
@@ -32,6 +33,7 @@ impl Feed {
     }
 
     fn pause(&mut self, now: u64) {
+        self.interrupted = true;
         self.sight = None;
         if self.ready {
             self.push(now, 4, 0, 0, self.after);
@@ -41,6 +43,7 @@ impl Feed {
     }
 
     pub fn poll(&mut self, now: u64, gap: Option<u64>) {
+        self.interrupted = false;
         self.hurts.clear();
         if self.boot == 0 {
             self.boot = now;
@@ -88,6 +91,7 @@ impl Feed {
         let mut cursor = previous;
         for (e, life) in batch.into_iter().zip(lives) {
             if cursor != 0 && e.sequence != cursor.saturating_add(1) {
+                self.interrupted = true;
                 self.push(now, 4, 0, 0, e.sequence);
                 self.targets.clear();
             }
@@ -96,6 +100,7 @@ impl Feed {
                 match e.kind {
                     CombatKind::Hurt => self.push(now, 3, 0, 0, e.sequence),
                     CombatKind::Death => {
+                        self.interrupted = true;
                         self.push(now, 6, 0, 0, e.sequence);
                         self.last_pvp = None;
                         self.sight = None;
@@ -186,6 +191,9 @@ impl Feed {
 
     pub fn just_hurt(&self, target: super::Target) -> bool {
         self.hurts.contains(&target)
+    }
+    pub fn interrupted(&self) -> bool {
+        self.interrupted
     }
     pub fn can_open(&self, now: u64) -> bool {
         self.ready && self.last_pvp.is_none_or(|t| now.saturating_sub(t) >= 3000)

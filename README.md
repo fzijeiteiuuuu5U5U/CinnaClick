@@ -1,18 +1,27 @@
-# CinnaClick 1.9.0
+# CinnaClick 1.9.1
+
+## Interface
+
+La page **Tous les modules** regroupe les réglages. Le menu latéral permet de filtrer par **Clics**, **Combat** ou **Filtres**. Utilise **Ctrl + F** pour chercher un module sur toutes les pages. **Échap** efface la recherche.
+
+- Clique sur le nom ou l’interrupteur pour activer le module et ouvrir ses réglages. Un second clic le désactive et les replie. Le changement s’applique dès le clic, même si tu inverses le mouvement de l’interrupteur avant la fin de son animation.
+- Le chevron et le clic droit ouvrent ou replient les réglages indépendamment de l’activation. Survole le nom pour lire la description.
+- Clique sur une valeur pour la modifier. **Entrée** valide, **Échap** annule et **Tab** passe au champ suivant. Un curseur enregistre sa valeur au relâchement.
+- Le journal reste accessible dans **Outils**. Les statistiques de clics sont disponibles dans **Comparer**.
 
 ## CPS Limiter
 
-La section **CPS Limiter** sous **Smart Clicking** propose un plafond de 1 à 40 CPS, désactivé par défaut et préréglé à 15 CPS. La case et le curseur se sauvegardent dans la section `[CpsLimiter]` de `CinnaClick.ini`. Changer de mode conserve cette limite et les deux profils gardent leurs propres valeurs.
+Le module **CPS Limiter** propose un plafond de 1 à 40 CPS, désactivé par défaut et préréglé à 15 CPS. L’interrupteur et le curseur se sauvegardent dans la section `[CpsLimiter]` de `CinnaClick.ini`. Changer de mode conserve cette limite et les deux profils gardent leurs propres valeurs.
 
-Le même plafond s’applique séparément au clic gauche et au clic droit. Les compteurs gauche et droit indiquent les appuis de la dernière seconde glissante sur les cases autorisées. Le total de répétitions écartées cumule les deux boutons depuis le lancement. Le premier appui physique est immédiat et compte dans la limite. Les clics manuels restent libres, même si plusieurs appuis manuels dépassent le plafond. Relâcher le bouton ne remet pas la seconde à zéro.
+Le même plafond s’applique séparément au clic gauche et au clic droit. Le premier appui physique est immédiat et compte dans la limite. Les clics manuels restent libres, même si plusieurs appuis manuels dépassent le plafond. Relâcher le bouton ne remet pas la seconde à zéro.
 
-Le limiteur intervient après Smart Clicking. Il supprime les répétitions excédentaires sans les reporter. Les pointes courtes de Drag Click restent possibles dans la limite du nombre de clics sur une seconde. Avec Perfect Hit, il garde de la marge pour l’ouverture et, si l’anticipation est active, pour la reprise à 460 ms. Le plafond reste prioritaire si la marge est insuffisante. Une valeur très basse peut faire manquer des frappes.
+Le limiteur intervient après Smart Clicking. Il supprime les répétitions excédentaires sans les reporter. Les pointes courtes de Drag Click restent possibles dans la limite du nombre de clics sur une seconde. Avec Perfect Hit, il garde de la marge pour l’ouverture et, si l’anticipation est active, pour la reprise à 460 ms. En Drag Click avec anticipation et un plafond de 5 CPS ou plus, le limiteur peut réserver deux places pendant les rafales dans le vide ou un flash sans horaire connu. Il privilégie la reprise et le premier clic disponible après le flash. Le plafond reste prioritaire si la marge est insuffisante. Une valeur très basse peut faire manquer des frappes.
 
 Dans **Comparer**, chaque plafond actif apparaît avec le profil du clic gauche. Pour mesurer l’effet, alterne des duels de 30 secondes avec le limiteur désactivé puis activé en gardant les autres réglages identiques. Compare les dégâts et les ouvertures côté serveur en plus des fenêtres à 450–470 ms dans le journal.
 
 ## Drag Click
 
-Dans **Clic gauche**, choisis **Drag Click** puis **Personnaliser**. Trois curseurs règlent le rythme et actualisent un aperçu sur une seconde. **Appliquer** enregistre le profil. **Classique** retrouve immédiatement sa propre plage de CPS. Le clic droit, la touche de bascule et les listes de cases conservent leurs réglages.
+Active **DragClick** pour régler les rafales. Trois curseurs actualisent un aperçu sur une seconde. Désactive **DragClick** pour retrouver la plage de CPS classique du clic gauche. Le clic droit, la touche de bascule et les listes de cases conservent leurs réglages.
 
 | Curseur | Plage | Défaut |
 |---|---|---|
@@ -20,9 +29,9 @@ Dans **Clic gauche**, choisis **Drag Click** puis **Personnaliser**. Trois curse
 | Clics par rafale | 3 à 10 | 6 |
 | Pause entre le dernier clic et le suivant | 70 à 450 ms | 250 ms |
 
-Hors combat, chaque intervalle de la rafale utilise une cadence tirée entre le pic moins quatre et le pic. La moyenne affichée inclut les pauses. Le premier appui physique compte comme premier clic. Relâcher le bouton annule immédiatement la suite de la rafale.
+Hors combat, chaque intervalle de la rafale utilise une cadence tirée entre le pic moins quatre et le pic. Le premier appui physique compte comme premier clic. Relâcher le bouton annule immédiatement la suite de la rafale.
 
-En combat, **Perfect Hit** peut écourter la pause dès l’arrivée d’un joueur sous le viseur. Avec **Anticipation · 460 ms** et un flash daté, il recale la rafale sur la reprise en prévoyant jusqu’à deux clics préparatoires. Un réveil tardif du minuteur peut faire sauter une préparation. Smart Clicking garde le dernier mot sur chaque répétition. Un nouveau dégât, une perte de cible ou un changement de case invalide la prévision. Seul un essai en jeu permet de mesurer les dégâts obtenus.
+En combat, **Perfect Hit** peut écourter la pause dès l’arrivée d’un joueur sous le viseur. Avec **Anticipation** et un flash daté, il recale la rafale sur la reprise en prévoyant jusqu’à deux clics préparatoires. Un réveil tardif du minuteur peut faire sauter une préparation. Smart Clicking et le plafond restent actifs. Un nouveau dégât recale la prévision. Un changement de cible annule la prévision précédente. Seul un essai en jeu permet de mesurer les dégâts obtenus.
 
 Dans **Comparer**, sélectionne le profil Drag Click. La ligne **Reprises à 450–470 ms** compte les intervalles entre deux signaux de dégâts où au moins un clic a été envoyé de 450 à 470 ms après le premier signal, pauses incluses. Elle ne permet pas de déduire quel clic a causé le dégât. Pour comparer avec Classique, garde Perfect Hit, son anticipation, Smart Clicking et la case identiques sur le banc de 30 secondes.
 
@@ -30,7 +39,7 @@ Dans **Comparer**, sélectionne le profil Drag Click. La ligne **Reprises à 450
 
 **Smart Clicking** filtre les répétitions automatiques du clic gauche pendant le flash de dégâts de la cible visée. L’option est désactivée par défaut. Le clic physique, le clic droit et les règles de case, d’inventaire et de pioche conservent leur fonctionnement.
 
-**Perfect Hit** inclut automatiquement l’avance du premier coup. Quand un joueur entre sous le viseur pendant un maintien commencé dans le vide, le prochain clic gauche peut partir dès 25 ms après la dernière frappe dans le vide. L’option **Anticipation · 460 ms** ne concerne que les reprises après un dégât. Le compteur d’ouverture indique combien de clics ont bénéficié de l’avance supplémentaire. Le serveur détermine qui a infligé le premier dégât.
+**Perfect Hit** inclut automatiquement l’avance du premier coup. Quand un joueur entre sous le viseur pendant un maintien commencé dans le vide, le prochain clic gauche peut partir dès 25 ms après la dernière frappe dans le vide. L’option **Anticipation** ne concerne que les reprises après un dégât. Le serveur détermine qui a infligé le premier dégât.
 
 La version 1.7.1 conserve la valeur de Perfect Hit et retire l’ancienne clé `FirstHit` du fichier INI. Les anciens journaux gardent les deux réglages tels qu’ils étaient pendant le duel.
 
@@ -42,13 +51,13 @@ AutoClicker pour [Cinnabar](https://github.com/cinnabar-mc/cinnabar) sous Window
 
 1. Placer `CinnaClick.exe` dans un dossier accessible en écriture. Pour une mise à jour, fermer l’application et conserver le fichier `CinnaClick.ini` à côté de la nouvelle version.
 2. Dans les paramètres de Cinnabar, ouvrir **Mods**, importer `CinnaClickHand.wasm` et conserver ce nom. Accorder les autorisations `player_state`, `clock` et `settings`, puis activer le module. Si ce module en version 1.2 est déjà actif, cette étape est inutile.
-3. Pour utiliser le journal de combat, **Smart Clicking** ou **Perfect Hit**, importer `CinnaClickHit.wasm` **version 1.7** sous ce nom. Activer les autorisations `players`, `entities`, `player_state`, `controls`, `clock` et `settings`. Le module lit le mouvement avec `player_state` et ne demande aucune commande de déplacement.
+3. Pour utiliser le journal de combat, **Smart Clicking** ou **Perfect Hit**, importer `CinnaClickHit.wasm` **version 1.8** sous ce nom. Activer les autorisations `players`, `entities`, `player_state`, `controls`, `clock` et `settings`. Le module lit le mouvement avec `player_state` et ne demande aucune commande de déplacement.
 4. Lancer `CinnaClick.exe`, cocher **Perfect Hit** si souhaité et vérifier le numéro de case en jeu. Activer les répétitions avec la touche affichée (**F6** sur une nouvelle installation) et maintenir le clic gauche.
 5. Relâcher le bouton pour arrêter les répétitions. Une nouvelle pression sur le raccourci ou le bouton **Tout arrêter** désactive les deux côtés.
 
 ## Smart Clicking
 
-Cocher **Smart Clicking** puis utiliser **Réglages** pour modifier le filtre. **Défauts Skid** restaure les valeurs de `main` au commit `b8f3b7f`. **Appliquer** enregistre les réglages dans la section `[SmartClicking]` du fichier INI.
+Active **Smart Clicking** ou déplie sa carte pour régler le filtre. **Par défaut** restaure les valeurs initiales. Les réglages sont enregistrés dans la section [SmartClicking] du fichier INI.
 
 | Réglage | Défaut | Effet |
 |---|---|---|
@@ -66,7 +75,7 @@ Pour mesurer l’effet, conserver les mêmes CPS, la même case, les mêmes rég
 
 ## Tester l’anticipation à 460 ms
 
-Laisser **Perfect Hit** et **Journal local** cochés pendant tout l’essai. Jouer une série avec **Anticipation · 460 ms**, puis une série en décochant uniquement cette option. Conserver la même plage de CPS, la même case et des conditions proches. Pour limiter l’effet de l’ordre des essais, refaire deux séries en inversant cet ordre.
+Laisser **Perfect Hit** et **Journal local** cochés pendant tout l’essai. Jouer une série avec **Anticipation**, puis une série en décochant uniquement cette option. Conserver la même plage de CPS, la même case et des conditions proches. Pour limiter l’effet de l’ordre des essais, refaire deux séries en inversant cet ordre.
 
 Dans **Comparer**, choisir **Anticipation seule**. Ce mode conserve les essais où Perfect Hit est actif. Regarder la ligne **Médiane en continu**. Chaque intervalle retenu relie deux signaux de dégâts sur la même cible, avec au plus 100 ms entre deux tentatives successives, début et fin compris. La couverture 450–480 ms indique combien de ces intervalles contiennent un clic entre 450 ms incluses et 480 ms exclues après le premier signal. Cette mesure décrit le placement des clics. L’effet sur les dégâts reste à vérifier en jeu.
 
@@ -74,7 +83,7 @@ Dans **Comparer**, choisir **Anticipation seule**. Ce mode conserve les essais o
 
 1. Laisser **Journal local** coché. Le journal est activé par défaut. Utiliser une même case autorisée et garder les mêmes CPS, la même cible et si possible des conditions de jeu comparables.
 2. Décocher **Perfect Hit**, activer l’auto dans Cinnabar avec le raccourci affiché puis jouer une série. Relâcher le bouton avant de changer de mode.
-3. Cocher **Perfect Hit** et rejouer une série. Alterner les modes plusieurs fois. L’option **Anticipation · 460 ms** est enregistrée séparément.
+3. Cocher **Perfect Hit** et rejouer une série. Alterner les modes plusieurs fois. L’option **Anticipation** est enregistrée séparément.
 4. Appuyer sur **Comparer**. Le rapport s’ouvre localement dans le navigateur. Le filtre de CPS retient la dernière plage utilisée par défaut. Un second filtre permet d’isoler les séries avec ou sans anticipation. Rouvrir **Comparer** pour actualiser les résultats.
 5. Pour comparer des lancements différents, utiliser **Dossier CSV** puis **Charger des CSV** dans le rapport. Sélectionner en une seule fois les fichiers à comparer.
 
@@ -112,11 +121,13 @@ Le module date le premier relevé côté client. Les images du jeu, le réseau e
 
 L’option est désactivée par défaut. Elle concerne uniquement le clic gauche maintenu sur une case autorisée. Quand une cible vivante est sous le viseur et disponible, le prochain clic peut être avancé à 50 ms du précédent. En mode Classique, avec une plage de 13 à 17 CPS, la cadence peut donc atteindre 20 CPS sur cette cible. Les clics déjà prévus à 20 CPS ou plus gardent leur rythme. Le compteur **clics avancés** mesure les répétitions déplacées dans le temps. Seul le serveur décide des dégâts.
 
-Avec **Anticipation · 460 ms**, le module horodate le début du flash sur la cible suivie. Un nouveau signal de dégât sur la même vie recale la prévision si le flash est toujours visible. En mode Classique, pour une plage allant jusqu’à 20 CPS, l’application examine les prochaines répétitions de la cadence déjà tirée. Elle conserve un clic prévu entre 450 et 470 ms. Si nécessaire elle avance des répétitions préparatoires, puis vise 460 ms. Chaque répétition avancée pour préparer une reprise reste espacée d’au moins 50 ms de l’appui précédent. Le premier clic physique reste immédiat.
+Avec **Anticipation**, le module horodate le début du flash sur la cible suivie. Si un dégât a été observé au relevé précédent sur la même cible et la même vie, le module conserve cet horodatage. Un nouveau signal de dégât sur la même vie recale la prévision si le flash est toujours visible. En mode Classique, pour une plage allant jusqu’à 20 CPS, l’application examine les prochaines répétitions de la cadence déjà tirée. Elle conserve un clic prévu entre 450 et 470 ms. Si nécessaire elle avance des répétitions préparatoires, puis vise 460 ms. Chaque répétition avancée pour préparer une reprise reste espacée d’au moins 50 ms de l’appui précédent. Le premier clic physique reste immédiat.
 
 Le journal distingue les clics préparatoires (`left_prepare`), les clics anticipés (`left_lead`) et les autres avances (`left_advanced`). Le rapport 1.5 lit aussi les CSV 1.4. Les deux versions peuvent être comparées séparément en chargeant leurs CSV respectifs.
 
-Décocher l’anticipation pour attendre la fin observée du flash. La prévision est annulée si la cible change, si le jeu perd le focus ou si les observations sont espacées de plus de 50 ms. Un flash déjà en cours lors de la prise de visée ne déclenche aucune prévision. La valeur de 460 ms est une hypothèse de test. Le délai réel dépend de la partie, du serveur et du réseau.
+En cas de perte récente de la cible, le module vérifie son retour à chaque image disponible entre 450 et 470 ms, au maximum une fois par milliseconde. Cette vérification exige une reprise connue.
+
+Décocher l’anticipation pour attendre la fin observée du flash. La prévision est annulée si la cible change, si le jeu perd le focus ou si les observations sont espacées de plus de 50 ms. Si le viseur quitte la cible pendant 300 ms au maximum, le module peut retrouver le début du flash à son retour. Il vérifie la session, la dimension, la cible et sa vie. Il faut que le flash soit toujours présent et daté de moins de 500 ms. Une visée ambiguë ou un menu annule le suivi. En l’absence de cible, le logiciel peut retarder un clic dans le vide pour garder la place de la reprise, sans déclencher de frappe anticipée. Un flash déjà en cours sans horaire vérifié ne lance aucune prévision. La valeur de 460 ms est une hypothèse de test. Le délai réel dépend de la partie, du serveur et du réseau.
 
 Le module utilise la cible désignée par Cinnabar parmi les 16 entités proches observées. Il exclut les cibles mortes, les entités hors du rayon de visée et les créatures sans donnée de vie. Si le signal manque, le clic gauche reprend sa cadence ordinaire. Le premier appui physique reste immédiat. Les répétitions s’arrêtent au relâchement. Viser un bloc ou utiliser le clic droit ne déclenche aucune accélération.
 
@@ -126,9 +137,9 @@ Le fichier local `CinnaClickHit.settings.json` transmet la phase, un compteur de
 
 | Option | Fonctionnement |
 | --- | --- |
-| Raccourci commun | Cliquer sur la touche affichée pour la modifier. Échap annule. Le raccourci fonctionne uniquement dans la fenêtre de jeu. |
-| Cases 1 à 9 | Les cases en vert autorisent les répétitions. Chaque bouton possède sa propre liste. **Aucun** laisse le bouton entièrement manuel. |
-| Clic droit | Cocher pour activer sa répétition indépendamment des cases du clic gauche. Désactivé au départ. |
+| Raccourci | Cliquer sur la touche affichée pour la modifier. Échap annule. Le raccourci fonctionne uniquement dans la fenêtre de jeu. |
+| Cases 1 à 9 | Les cases en bleu autorisent les répétitions. Chaque bouton possède sa propre liste. **Aucun** laisse le bouton entièrement manuel. |
+| Clic gauche et clic droit | Activer chaque bouton séparément. Le clic gauche est activé dans les configurations existantes qui ne possèdent pas encore le réglage LeftEnabled. |
 | CPS min et max | Chaque bouton choisit une valeur entière dans sa plage avant chaque intervalle. Valeurs initiales de 13 à 17 CPS. Utiliser deux valeurs égales pour une cadence fixe. |
 | Pioche | Le clic gauche reste manuel avec une pioche, même si la case est autorisée. |
 | Inventaires et coffres | Les deux boutons restent manuels lorsque le curseur Windows est visible. Cette détection inclut les autres menus à curseur visible. |

@@ -143,6 +143,29 @@ int main(int argc,char** argv) {
     CHECK(next(p,460000,c,s)==Edge::Down && p.emitted==oldCount+1);
     CHECK(next(p,461000,c,s)==Edge::None);
     p.physicalUp();
+    // A missed ray may hold back a free-running press just before +460.
+    // It may not advance one or supply a target. Re-entry gets a new epoch.
+    for(bool smart:{true,false})for(unsigned cap:{0u,16u})for(Time gapStart:{29000,100000,200000,415000}){
+        ClickPolicy fresh;fresh.enabled=true;
+        auto cfg=config();cfg.drag={true,40,8,250};cfg.smart.enabled=smart;
+        fresh.physicalDown(0,air,cfg);
+        unsigned hits=0;
+        const Time back=std::min<Time>(gapStart+250000,455000);
+        for(Time now=500;now<=490000;now+=500){
+            auto sample=flash(0,now,now<gapStart?1:2);
+            if(now>=gapStart && now<back){
+                sample=air;sample.hit.reserveUs=460000;
+                CHECK(!sample.hit.timed() && !sample.hit.open(true));
+            }
+            auto edge=fresh.checkPress(fresh.update(now,sample,cfg),sample,cfg,cap);
+            if(edge!=Edge::Down)continue;
+            fresh.delivered(now);
+            if(cap)CHECK(fresh.outputCps(now)<=cap);
+            if(now>=435000 && now<460000)CHECK(false);
+            if(now>=450000 && now<=470000) {CHECK(now==460000 && sample.hit.sequence==2);++hits;}
+        }
+        CHECK(hits==1);
+    }
     // The switches and a stale observation must both disable alignment.
     for(int variant=0;variant<3;variant++){
         auto cfg=s;c=flash(0,10000);

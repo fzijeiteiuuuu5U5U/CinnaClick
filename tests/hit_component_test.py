@@ -56,9 +56,13 @@ def run():
 
     def save(_, raw):
         state = json.loads(raw)
-        assert raw.startswith('{"hit":%d,"seq":%d,"ms":%d,"start":%d,"entry":%d,"smart":%d,"log":[' % (state["hit"], state["seq"], getattr(time, "unix-ms"),state["start"],state["entry"],state["smart"]))
+        prefix='{"hit":%d,"seq":%d,"ms":%d,"start":%d,"entry":%d,"smart":%d' % (state["hit"], state["seq"], getattr(time, "unix-ms"),state["start"],state["entry"],state["smart"])
+        if "reserve" in state:
+            assert state["reserve"] and state["hit"]==state["seq"]==state["start"]==0
+            prefix+=',"reserve":%d' % state["reserve"]
+        assert raw.startswith(prefix+',"log":[')
         assert len(raw) < 16384
-        assert set(state)=={"hit","seq","ms","start","entry","smart","log"}
+        assert set(state)-{"reserve"}=={"hit","seq","ms","start","entry","smart","log"}
         saved.append(state)
 
     with linker.root() as root:
@@ -254,6 +258,154 @@ def run():
     setattr(policy,"disabled-features",["smart-clicking"])
     advance(1)
     assert saved[-1]["smart"]==3 and saved[-1]["start"]
+    policy.revision+=1
+    setattr(policy,"disabled-features",[])
+    def flash_and_miss():
+        actor.hurt=False
+        advance(2)
+        actor.hurt=True
+        epoch=advance(1)
+        start=saved[-1]["start"]
+        assert start
+        actor.hittable=False
+        assert advance(0)==0 and saved[-1]["reserve"]==start
+        return epoch,start
+    # 250 ms lost, then the original 460 ms recovery, without extending
+    # the flash. A fresh epoch cancels proposals made before the miss.
+    epoch,start=flash_and_miss()
+    for _ in range(24): advance(0)
+    actor.hittable=True
+    assert advance(1)!=epoch and saved[-1]["start"]==start
+    for _ in range(18): advance(1)
+    advance(3)
+    assert saved[-1]["start"]==start and saved[-1]["ms"]==start+450
+    advance(3)
+    # A new hurt event during loss starts another window for that life.
+    _,start=flash_and_miss()
+    add("hurt",life=life.life+1)
+    advance(0)
+    assert saved[-1]["reserve"]==start
+    add("hurt",life=life.life)
+    advance(0)
+    assert saved[-1]["reserve"]==start+30
+    actor.hittable=True
+    advance(1)
+    assert saved[-1]["start"]==start+30
+    # No visual edge in the crosshair, but a precise same-life hurt
+    # arrives immediately after losing the target.
+    actor.hurt=False
+    advance(2)
+    actor.hittable=False
+    add("hurt",life=life.life)
+    advance(0)
+    event_time=getattr(time,"unix-ms")
+    actor.hurt=actor.hittable=True
+    advance(1)
+    assert saved[-1]["start"]==event_time
+    # A same-life hurt can be observed one sample before the visual flash.
+    # Do not silently move the 460 ms deadline to the later frame.
+    for lag in (10, 12, 16, 25, 33, 50):
+        actor.hurt=False
+        advance(2)
+        add("hurt",life=life.life)
+        advance(2)
+        event_time=getattr(time,"unix-ms")
+        actor.hurt=True
+        advance(1,lag)
+        assert saved[-1]["start"]==event_time, lag
+    # A newer event wins. Never reuse an earlier unrelated or stale event.
+    for reason in ("newer","unrelated","expired","gap","respawn"):
+        actor.hurt=False
+        advance(2)
+        add("hurt",life=life.life+int(reason=="unrelated"))
+        advance(2)
+        if reason=="newer": add("hurt",life=life.life)
+        if reason=="expired": advance(2)
+        if reason=="respawn": life.life+=1
+        actor.hurt=True
+        advance(1,51 if reason=="gap" else 10)
+        expected=0 if reason in ("gap","respawn") else getattr(time,"unix-ms")
+        assert saved[-1]["start"]==expected, reason
+
+    # Last regular sample at 445 ms. On a lost ray, only re-check
+    # between samples around recovery. No extra reads at the same time.
+    for reason in ("return","other_life","unfocused","policy","absent"):
+        actor.hurt=False
+        advance(2)
+        actor.hurt=True
+        epoch=advance(1)
+        onset=saved[-1]["start"]
+        for _ in range(39): advance(1)
+        actor.hittable=False
+        advance(0)
+        advance(0,45)
+        assert saved[-1]["reserve"]==onset
+        count=len(calls)
+        advance(0,4)
+        assert len(calls)==count
+        advance(0,6)
+        count=len(calls)
+        advance(0,0)
+        assert len(calls)==count
+        actor.hittable=reason!="absent"
+        if reason=="other_life": life.life+=1
+        if reason=="unfocused": controls.focused=False
+        if reason=="policy":
+            policy.revision+=1
+            setattr(policy,"disabled-features",["perfect-hit"])
+        seq=advance({"return":3, "other_life":1, "policy":4}.get(reason,0),4)
+        assert getattr(time,"unix-ms")==onset+459
+        if reason=="return":
+            assert seq!=epoch and saved[-1]["start"]==onset
+            count=len(calls)
+            advance(3,1)
+            assert len(calls)==count
+        else:
+            assert saved[-1]["start"]==0
+        if reason=="absent":
+            assert seq==0 and saved[-1]["reserve"]==onset
+            advance(0,10)
+            count=len(calls)
+            advance(0,2)
+            assert len(calls)==count
+        actor.hittable=controls.focused=True
+        policy.revision+=1
+        setattr(policy,"disabled-features",[])
+    print("PASS: damage before tint, same-life recovery at 459 ms, sampling guard and invalidations.")
+    for change in ("expired","stalled","focus","menu","life","actor","world","policy","ambiguous","no_tint"):
+        flash_and_miss()
+        if change=="expired":
+            for _ in range(30): advance(0)
+        elif change=="stalled": advance(0,51)
+        elif change=="focus":
+            controls.focused=False
+            advance(0)
+            controls.focused=True
+        elif change=="menu":
+            setattr(controls,"panel-open",True)
+            advance(0)
+            setattr(controls,"panel-open",False)
+        elif change=="life": life.life+=1
+        elif change=="actor": setattr(actor,"runtime-id",getattr(actor,"runtime-id")+1)
+        elif change=="world":
+            world.dimension+=1
+            actor.dimension=world.dimension
+        elif change=="policy":
+            policy.revision+=1
+            setattr(policy,"disabled-features",["perfect-hit"])
+            advance(4)
+            policy.revision+=1
+            setattr(policy,"disabled-features",[])
+        elif change=="ambiguous":
+            actor.hittable=True
+            entities.append(row)
+            advance(0)
+            entities.pop()
+        elif change=="no_tint": actor.hurt=False
+        actor.hittable=True
+        advance(1 if actor.hurt else 2)
+        assert saved[-1]["start"]==0 and "reserve" not in saved[-1],change
+    print("PASS: same-life re-entry, missing ray, fresh event, expiry, stale frames and invalidation.")
     print("PASS: packed WASM, motion, timings, life, focus, policy, combat history, aliases and rolling buffer.")
 
 

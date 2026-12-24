@@ -16,6 +16,7 @@ struct HitWindow {
     std::int64_t targetUs=0; // projected click time on the input thread's monotonic clock
     std::uint64_t entryMs=0;
     SmartMotion motion=SmartMotion::Legacy;
+    std::int64_t reserveUs=0; // idle ray: may delay an air click, never authorizes a press
     static constexpr std::int64_t AimUs=460000;
     bool timed() const {
         return sequence && onsetMs && targetUs && (signal==Hit::Hurt || signal==Hit::Lead);
@@ -219,7 +220,10 @@ public:
             const bool perfect=settings.perfectHit && context.cursorHidden;
             const auto target=perfect && settings.anticipate && hit.timed()?hit.targetUs:0;
             const bool followUp=perfect && hit.signal==Hit::Ready && !canFirst(context,settings);
-            if(!output_.allows(lastDown_,cap,perfect && hit.signal==Hit::Idle,target,settings.anticipate,followUp)) {
+            const bool protect=perfect && settings.anticipate && settings.drag.enabled;
+            const bool undated=protect && !target && (hit.signal==Hit::Hurt || hit.signal==Hit::Unavailable);
+            if(!output_.allows(lastDown_,cap,perfect && hit.signal==Hit::Idle,target,settings.anticipate,followUp,
+                               protect,undated)) {
                 // Consume only the proposed cadence slot. No synthetic UP,
                 // no delayed replay and no Smart Clicking pass for this DOWN.
                 smart_=priorSmart;
@@ -287,7 +291,17 @@ private:
             (!lastFirst_ || c.hit.entryMs-lastFirst_>=500);
     }
     std::int64_t nextEligible(Context c,const Settings& s,std::int64_t now) const {
-        if(syncDrag(c,s))return DragPattern::recovery(now,lastDown_,c.hit.targetUs,s.drag);
+        if(syncDrag(c,s)) {
+            const auto due=DragPattern::recovery(now,lastDown_,c.hit.targetUs,s.drag);
+            // A suppressed air click consumes its position in the burst, but
+            // it was never pressed. Do not let it steal the 460 ms slot.
+            if(suppressed_ && output_.last()+s.drag.gap()<=c.hit.targetUs)
+                return std::min(due,c.hit.targetUs);
+            return due;
+        }
+        if(c.hit.signal==Hit::Idle && c.hit.reserveUs && c.cursorHidden && s.drag.enabled &&
+           s.perfectHit && s.anticipate && now+s.drag.gap()+3500>c.hit.reserveUs && now<=c.hit.reserveUs+10000)
+            return std::max(nextDown_,c.hit.reserveUs+10001);
         const auto normal=normalEligible(c,s);
         return canFirst(c,s)?std::min(normal,(suppressed_?output_.last():lastDown_)+25000):normal;
     }

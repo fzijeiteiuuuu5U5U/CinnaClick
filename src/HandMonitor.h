@@ -17,7 +17,7 @@ inline std::uint64_t timeMs(FILETIME file) {
 struct HitSample {
     static constexpr std::uint64_t epochDelta=11644473600000ULL;
     static std::uint64_t parse(std::string_view value,std::uint64_t* observed=nullptr,std::uint64_t* entry=nullptr,
-                               SmartMotion* motion=nullptr) {
+                               SmartMotion* motion=nullptr,std::uint64_t* reserve=nullptr) {
         // 1.4 keeps the timing fields first. The desktop logger parses the
         // rolling combat buffer separately, outside the input path.
         const auto extra=value.find(R"(,"log":[)");
@@ -30,12 +30,14 @@ struct HitSample {
             value.remove_prefix(part.ptr-value.data());
             return true;
         };
-        std::uint64_t signal=0,seq=0,stamp=0,onset=0,opened=0;
+        std::uint64_t signal=0,seq=0,stamp=0,onset=0,opened=0,miss=0;
         std::uint64_t smart=unsigned(SmartMotion::Legacy);
         if(!take(R"({"hit":)",signal) || !take(R"(,"seq":)",seq) || !take(R"(,"ms":)",stamp)
             || (value.substr(0,9)==R"(,"start":)" && !take(R"(,"start":)",onset))
             || (value.substr(0,9)==R"(,"entry":)" && !take(R"(,"entry":)",opened))
             || (value.substr(0,9)==R"(,"smart":)" && (!take(R"(,"smart":)",smart) || smart>3))
+            || (value.substr(0,11)==R"(,"reserve":)" && !take(R"(,"reserve":)",miss))
+            || (miss && (signal!=0 || miss>stamp || stamp-miss>=500))
             || (opened && (signal!=2 || opened>stamp || stamp-opened>=100))
             || (onset && ((signal!=1 && signal!=3) || onset>stamp || stamp-onset>=500))
             || (extra==std::string_view::npos?value!="}":!value.empty()) || signal>5 || seq>8191 || !stamp || stamp>=(1ULL<<48)
@@ -43,6 +45,7 @@ struct HitSample {
         if(entry) *entry=opened;
         if(motion) *motion=static_cast<SmartMotion>(smart);
         if(observed) *observed=onset;
+        if(reserve) *reserve=miss;
         return (stamp<<16)|(seq<<3)|signal;
     }
     static HitWindow decode(std::uint64_t bits,std::uint64_t processStart,std::uint64_t now) {
@@ -53,9 +56,14 @@ struct HitSample {
         return {signal,unsigned((bits>>3)&8191)};
     }
     static HitWindow timed(std::uint64_t bits,std::uint64_t onset,std::uint64_t processStart,
-                           std::uint64_t fileUs,std::int64_t monotonicUs) {
+                           std::uint64_t fileUs,std::int64_t monotonicUs,std::uint64_t reserve=0) {
         const auto now=fileUs/1000;
         auto result=decode(bits,processStart,now);
+        if(reserve && result.signal==Hit::Idle) {
+            const auto start=reserve+epochDelta;
+            if(start>=processStart && start<=now && now-start<500 && now-(bits>>16)-epochDelta<150)
+                result.reserveUs=monotonicUs+HitWindow::AimUs-std::int64_t(fileUs-start*1000);
+        }
         if(!onset || !result.sequence) return result;
         const auto start=onset+epochDelta;
         if(start<processStart || now<start || now-start>=500 || now-(bits>>16)-epochDelta>=150)
@@ -71,7 +79,7 @@ class HandMonitor {
     // Mouse/keyboard hooks never open files, block on a lock or wait for a mod.
     std::atomic<std::uint64_t> sample_{0};
     std::atomic<std::uint64_t> hit_{0};
-    std::atomic<std::uint64_t> onset_{0},entry_{0};
+    std::atomic<std::uint64_t> onset_{0},entry_{0},reserve_{0};
     std::atomic<SmartMotion> motion_{SmartMotion::Legacy};
     std::atomic<unsigned> version_{0};
     HANDLE stop_=CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -92,14 +100,14 @@ class HandMonitor {
             || data[8]<'0' || data[8]>'2' || data[17]<'1' || data[17]>'9') return 0;
         return (timeMs(stamp)<<6)|(unsigned(data[17]-'0')<<2)|unsigned(data[8]-'0');
     }
-    static std::uint64_t readHit(const std::wstring& path,std::uint64_t& onset,std::uint64_t& entry,SmartMotion& motion) {
+    static std::uint64_t readHit(const std::wstring& path,std::uint64_t& onset,std::uint64_t& entry,SmartMotion& motion,std::uint64_t& reserve) {
         HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
             nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file==INVALID_HANDLE_VALUE) return 0;
         char data[160]{};DWORD size=0;
         const bool ok=ReadFile(file,data,sizeof(data),&size,nullptr);
         CloseHandle(file);
-        return ok?HitSample::parse(std::string_view(data,size),&onset,&entry,&motion):0;
+        return ok?HitSample::parse(std::string_view(data,size),&onset,&entry,&motion,&reserve):0;
     }
     void watch(std::wstring folder) {
         const auto path=folder+L"\\CinnaClickHand.settings.json";
@@ -111,14 +119,14 @@ class HandMonitor {
                     FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE);
             }
             const auto next=read(path);
-            std::uint64_t onset=0,entry=0;
+            std::uint64_t onset=0,entry=0,reserve=0;
             SmartMotion motion=SmartMotion::Legacy;
-            const auto hit=readHit(hitPath,onset,entry,motion);
+            const auto hit=readHit(hitPath,onset,entry,motion,reserve);
             const bool handChanged=sample_.exchange(next)!=next;
-            const bool hitChanged=hit_.load()!=hit || onset_.load()!=onset || entry_.load()!=entry || motion_.load()!=motion;
+            const bool hitChanged=hit_.load()!=hit || onset_.load()!=onset || entry_.load()!=entry || motion_.load()!=motion || reserve_.load()!=reserve;
             if(hitChanged) {
                 ++version_;
-                hit_=hit;onset_=onset;entry_=entry;motion_=motion;
+                hit_=hit;onset_=onset;entry_=entry;motion_=motion;reserve_=reserve;
                 ++version_;
             }
             if(hitChanged || handChanged) SetEvent(changed_);
@@ -149,12 +157,12 @@ public:
     HANDLE event() const {return changed_;}
     HitWindow hit(std::uint64_t processStart=0,std::int64_t monotonicUs=0) const {
         const auto v=version_.load();
-        const auto bits=hit_.load(),onset=onset_.load(),entry=entry_.load();
+        const auto bits=hit_.load(),onset=onset_.load(),entry=entry_.load(),reserve=reserve_.load();
         const auto motion=motion_.load();
         if((v&1) || v!=version_.load()) return {};
         FILETIME now{};GetSystemTimePreciseAsFileTime(&now);
         const auto fileUs=((std::uint64_t(now.dwHighDateTime)<<32)|now.dwLowDateTime)/10;
-        auto result=HitSample::timed(bits,onset,processStart,fileUs,monotonicUs);
+        auto result=HitSample::timed(bits,onset,processStart,fileUs,monotonicUs,reserve);
         if(result.signal!=Hit::Unavailable) result.motion=motion;
         const auto opened=entry+HitSample::epochDelta;
         if(result.signal==Hit::Ready && entry && opened>=processStart && fileUs/1000>=opened && fileUs/1000-opened<100) result.entryMs=entry;

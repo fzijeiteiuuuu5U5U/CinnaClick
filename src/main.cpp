@@ -9,41 +9,26 @@
 #include <string>
 #include <thread>
 #include <mutex>
+#include <memory>
 #include "ClickPolicy.h"
 #include "HandMonitor.h"
 #include "Preferences.h"
 #include "CombatLog.h"
 #include <shellapi.h>
+#include <windowsx.h>
+#include "Panel.h"
 
 using namespace cinnaclick;
 namespace {
 constexpr UINT Refresh=WM_APP+1,Configure=WM_APP+2,QuitWorker=WM_APP+3,Binding=WM_APP+4;
-constexpr int BindId=101,RightId=102,InventoryId=103,StopId=104,PickaxeId=105;
-constexpr int PerfectId=106,LeadId=107;
-constexpr int JournalId=108,ReportId=109,FolderId=144;
-constexpr int SmartId=146,SmartOptionsId=147;
-constexpr int ClassicId=148,DragId=149,DragOptionsId=150;
-constexpr int LimiterId=151,LimitSliderId=152;
-constexpr int RateBase=110,SlotBase=120,AllBase=140,ClearBase=142;
 constexpr ULONG_PTR InputTag=0x43494E4E41434C4BULL;
-constexpr COLORREF Background=RGB(15,20,29),Card=RGB(23,31,43),Ink=RGB(230,237,245),Muted=RGB(147,164,185),Mint=RGB(123,231,201);
-HWND window=nullptr,bindButton=nullptr,rateEdit[4]{},inventoryBox=nullptr,rightBox=nullptr,pickaxeBox=nullptr;
-HWND perfectBox=nullptr,leadBox=nullptr;
-HWND journalBox=nullptr,smartBox=nullptr;
-HWND dragOptions=nullptr;
-HWND limiterBox=nullptr,limitSlider=nullptr;
+HWND window=nullptr;
 combat::Journal journal;
-HFONT bodyFont=nullptr,titleFont=nullptr,statusFont=nullptr;
-HBRUSH backgroundBrush=nullptr,cardBrush=nullptr;
 std::atomic<DWORD> inputThreadId{0};
 std::atomic<bool> capture{false},enabled{false},gameFocused{false},cursorHidden{false},failed{false};
 std::atomic<bool> holding[2]{};
 std::atomic<bool> quitRequested{false};
 HandMonitor handMonitor;
-std::atomic<std::uint64_t> repeats[2]{};
-std::atomic<std::uint64_t> assisted{0}, firstAdvances{0},smartFiltered{0};
-std::atomic<std::uint64_t> limited{0};
-std::atomic<unsigned> outputCps[2]{};
 std::wstring iniPath;
 ClickPolicy policy[2]; // Owned by the input thread.
 Preferences prefs,config,pending; // UI, input and transfer snapshot respectively.
@@ -114,16 +99,8 @@ void release() {
     }
 }
 void publish() {
-    const auto now=micros();
     enabled=policy[0].enabled;
-    limited=policy[0].limited+policy[1].limited;
-    assisted=policy[0].assisted;
-    smartFiltered=policy[0].filtered;
-    for(unsigned i=0;i<2;++i) {
-        holding[i]=policy[i].physicallyHeld;
-        repeats[i]=policy[i].emitted;
-        outputCps[i]=policy[i].outputCps(now);
-    }
+    for(unsigned i=0;i<2;++i)holding[i]=policy[i].physicallyHeld;
 }
 void disable() {
     release();
@@ -226,7 +203,6 @@ void inputMain() {
             if(edge==ClickPolicy::Edge::Down) {
                 button.delivered(micros());
                 journal.sync(config.journal && policy[0].enabled,checked,config.side[0],cap);
-                if(button.firstAdvanced()) ++firstAdvances;
                 journal.click(i,false,checked,settings,config.side[0],button.advancedUs(),button.preparing(),button.firstAdvanced());
             }
             const auto dueAt=button.deadline(where,settings);
@@ -254,19 +230,6 @@ void save() {
     {std::lock_guard<std::mutex> lock(pendingMutex);pending=prefs;}
     if(const auto thread=inputThreadId.load()) PostThreadMessageW(thread,Configure,0,0);
 }
-void text(HDC dc,const wchar_t* value,int x,int y,int width,int height,COLORREF color,HFONT font,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) {
-    SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
-    RECT rect{x,y,x+width,y+height};DrawTextW(dc,value,-1,&rect,flags);
-}
-void fill(HDC dc,int x,int y,int width,int height,COLORREF color) {
-    RECT rect{x,y,x+width,y+height};const auto brush=CreateSolidBrush(color);FillRect(dc,&rect,brush);DeleteObject(brush);
-}
-unsigned countSlots(unsigned mask) {
-    unsigned n=0;
-    while(mask) {mask&=mask-1;++n;}
-    return n;
-}
-constexpr int panelTop(unsigned i) {return 128+int(i)*144;}
 std::wstring status(Equipment item) {
     if(failed.load()) return L"Erreur d’entrée Windows";
     if(capture.load()) return L"Appuie sur la touche choisie";
@@ -274,251 +237,18 @@ std::wstring status(Equipment item) {
     if(!gameFocused.load()) return L"En pause · Cinnabar en arrière-plan";
     if(prefs.side[0].noInventory && !cursorHidden.load()) return L"En pause · inventaire ou menu";
     if(!item.slot) return L"En pause · case inconnue";
-    const bool left=prefs.side[0].allows(item.slot) && (!prefs.side[0].noPickaxe || item.hand==Hand::Other);
+    const bool left=prefs.side[0].active && prefs.side[0].allows(item.slot) && (!prefs.side[0].noPickaxe || item.hand==Hand::Other);
     const bool right=prefs.side[1].active && prefs.side[1].allows(item.slot);
     if(left && holding[0] && right && holding[1]) return L"Actif · gauche et droit";
     if(left && holding[0]) return L"Actif · clic gauche";
     if(right && holding[1]) return L"Actif · clic droit";
     if(!left && !right) {
-        if(prefs.side[0].allows(item.slot) && prefs.side[0].noPickaxe)
+        if(!prefs.side[0].active && !prefs.side[1].active)return L"En pause · les deux boutons sont désactivés";
+        if(prefs.side[0].active && prefs.side[0].allows(item.slot) && prefs.side[0].noPickaxe)
             return item.hand==Hand::Pickaxe?L"En pause · pioche en main":L"En pause · objet inconnu";
         return L"En pause · case non autorisée";
     }
     return left?(right?L"Prêt · gauche et droit":L"Prêt · clic gauche"):L"Prêt · clic droit";
-}
-const wchar_t* hitStatus() {
-    if(!prefs.side[0].perfectHit) return L"Perfect Hit avance le premier clic sur joueur et les reprises après un dégât.";
-    switch(handMonitor.hit().signal) {
-        case Hit::Blocked: return L"Perfect Hit indisponible sur ce serveur.";
-        case Hit::Unavailable: return L"Signal absent  ·  Vérifie le module CinnaClickHit dans Cinnabar.";
-        case Hit::Ready: return L"Cible sous le viseur  ·  Fenêtre de frappe ouverte.";
-        case Hit::Lead: return prefs.side[0].anticipate?L"Fin estimée du flash  ·  Anticipation.":L"Attente de la fin du flash.";
-        case Hit::Hurt: return L"Cible touchée  ·  Flash en cours.";
-        default: return L"Clic gauche  ·  En attente d’une cible sous le viseur.";
-    }
-}
-void paint(HDC dc) {
-    RECT client{};GetClientRect(window,&client);FillRect(dc,&client,backgroundBrush);
-    text(dc,L"CINNACLICK",24,7,270,42,Ink,titleFont);
-    text(dc,L"Raccourci commun",276,11,142,36,Muted,bodyFont);
-    fill(dc,24,59,578,59,Card);fill(dc,24,59,4,59,enabled.load()?Mint:Muted);
-    const auto item=handMonitor.current();
-    const auto state=status(item);
-    text(dc,state.c_str(),42,62,540,28,enabled.load()?Mint:Ink,statusFont);
-    std::wstring hint=L"En attente de la barre rapide de Cinnabar";
-    if(item.slot) {
-        hint=L"Case "+std::to_wstring(item.slot);
-        hint+=item.hand==Hand::Other?L"   ·   Autre objet ou main vide":
-              item.hand==Hand::Pickaxe?L"   ·   Pioche":L"   ·   Objet inconnu";
-    }
-    text(dc,hint.c_str(),42,89,536,24,Muted,bodyFont);
-    for(unsigned i=0;i<2;++i) {
-        const int y=panelTop(i);
-        fill(dc,24,y,578,134,Card);
-        if(!i) text(dc,L"Clic gauche",44,y+9,112,30,Ink,statusFont);
-        const auto count=prefs.side[i].active?std::to_wstring(repeats[i].load())+L" répétitions":L"Désactivé";
-        if(i)text(dc,count.c_str(),165,y+9,164,30,Muted,bodyFont);
-        else text(dc,count.c_str(),258,y+46,165,28,Muted,bodyFont,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-        const auto& d=prefs.side[i].drag;
-        if(!i && d.enabled) {
-            const auto peak=std::to_wstring(d.peak)+L" CPS · "+std::to_wstring(d.length)+L" clics";
-            text(dc,peak.c_str(),342,y+9,126,30,Mint,bodyFont,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-        }else{
-            text(dc,L"CPS min",337,y+9,65,30,Ink,bodyFont);
-            text(dc,L"max",472,y+9,42,30,Ink,bodyFont);
-        }
-        const auto label=L"Cases autorisées   ·   "+std::to_wstring(countSlots(prefs.side[i].slots))+L" / 9";
-        text(dc,label.c_str(),44,y+46,210,28,Muted,bodyFont);
-    }
-    fill(dc,24,416,578,102,Card);
-    const auto n=assisted.load();
-    const auto count=std::to_wstring(n)+(n==1?L" clic avancé":L" clics avancés");
-    text(dc,count.c_str(),421,422,158,28,prefs.side[0].perfectHit?Mint:Muted,bodyFont,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-    const auto openings=firstAdvances.load();
-    const auto firstStatus=std::to_wstring(openings)+
-        (openings==1?L" clic avancé automatiquement à l’ouverture":L" clics avancés automatiquement à l’ouverture");
-    const auto signal=handMonitor.hit().signal;
-    const bool showCount=prefs.side[0].perfectHit && signal!=Hit::Unavailable && signal!=Hit::Blocked;
-    text(dc,showCount?firstStatus.c_str():hitStatus(),44,450,535,24,Muted,bodyFont);
-    const auto& smart=prefs.side[0].smart;
-    const auto motion=handMonitor.hit().motion;
-    std::wstring smartLabel=L"Filtre les répétitions inutiles";
-    if(smart.enabled) {
-        const auto countFiltered=smartFiltered.load();
-        if(motion==SmartMotion::Blocked) smartLabel=L"Indisponible sur ce serveur";
-        else if(motion==SmartMotion::Legacy) smartLabel=L"Vérifie CinnaClickHit 1.7";
-        else smartLabel=std::to_wstring(countFiltered)+(countFiltered==1?L" clic filtré":L" clics filtrés")+
-            L"  ·  "+std::to_wstring(smart.chance)+L" %";
-    }
-    text(dc,smartLabel.c_str(),215,480,240,28,smart.enabled?Mint:Muted,bodyFont);
-    fill(dc,24,528,578,62,Card);
-    const auto ceiling=std::to_wstring(SendMessageW(limitSlider,TBM_GETPOS,0,0))+L" CPS max";
-    text(dc,ceiling.c_str(),468,533,111,26,prefs.limiter.enabled?Mint:Muted,statusFont,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-    text(dc,L"Par bouton · sur 1 s",44,560,166,24,Muted,bodyFont);
-    const auto output=L"Gauche "+std::to_wstring(outputCps[0].load())+L"   ·   Droit "+std::to_wstring(outputCps[1].load())+
-        L"   ·   "+std::to_wstring(limited.load())+L" écartés au total";
-    text(dc,output.c_str(),214,560,365,24,Muted,bodyFont,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-    const auto label=!prefs.journal?L"Journal désactivé":
-        journal.failed.load()?L"Erreur d’écriture du journal":
-        journal.lost.load()?L"Journal incomplet":
-        !journal.receiving.load()?L"En attente de CinnaClickHit 1.7":
-        !enabled.load()?L"Prêt · auto désactivé":L"Actif en jeu · horodatage en ms";
-    text(dc,label,173,621,278,32,Muted,bodyFont);
-    text(dc,L"Cinnabar   /   1.9.0",26,657,220,36,Muted,bodyFont);
-}
-void redraw(bool all=false) {
-    if(all) {
-        const auto caption=capture.load()?L"Appuie sur une touche…":keyName(prefs.key);
-        SetWindowTextW(bindButton,caption.c_str());
-        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
-    } else InvalidateRect(window,nullptr,FALSE);
-}
-void refreshRates(unsigned side) {
-    const auto& s=prefs.side[side];
-    SetWindowTextW(rateEdit[2*side],std::to_wstring(s.minCps).c_str());
-    SetWindowTextW(rateEdit[2*side+1],std::to_wstring(s.maxCps).c_str());
-}
-void commitRate(unsigned index) {
-    wchar_t value[12]{};GetWindowTextW(rateEdit[index],value,12);
-    auto& s=prefs.side[index/2];
-    if(*value) {
-        const auto n=static_cast<unsigned>(std::clamp(wcstoul(value,nullptr,10),1ul,40ul));
-        const auto old=s;
-        if(index%2) {s.maxCps=n;s.minCps=std::min(s.minCps,n);}
-        else {s.minCps=n;s.maxCps=std::max(s.maxCps,n);}
-        if(s.minCps!=old.minCps || s.maxCps!=old.maxCps) save();
-    }
-    refreshRates(index/2);
-}
-void drawButton(DRAWITEMSTRUCT& item) {
-    const unsigned id=item.CtlID;
-    const bool down=(item.itemState&ODS_SELECTED)!=0;
-    const bool cell=id>=SlotBase && id<SlotBase+18;
-    const bool chosen=(cell && prefs.side[(id-SlotBase)/9].allows((id-SlotBase)%9+1))
-        || (id==ClassicId && !prefs.side[0].drag.enabled) || (id==DragId && prefs.side[0].drag.enabled);
-    const auto back=chosen?(down?RGB(73,186,159):Mint):
-        down?RGB(40,67,78):cell?RGB(38,49,66):RGB(33,45,62);
-    const int width=item.rcItem.right,height=item.rcItem.bottom;
-    fill(item.hDC,0,0,width,height,back);
-    wchar_t label[100]{};GetWindowTextW(item.hwndItem,label,100);
-    text(item.hDC,label,2,0,width-4,height,chosen?Background:cell?Muted:Mint,
-        cell?statusFont:bodyFont,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-    if(item.itemState&ODS_FOCUS) DrawFocusRect(item.hDC,&item.rcItem);
-}
-void refreshMode() {
-    const bool drag=prefs.side[0].drag.enabled;
-    for(unsigned i=0;i<2;++i) ShowWindow(rateEdit[i],drag?SW_HIDE:SW_SHOWNA);
-    ShowWindow(dragOptions,drag?SW_SHOWNA:SW_HIDE);
-}
-DragSettings dragValues(HWND dialog) {
-    const auto value=[&](int id){return unsigned(SendDlgItemMessageW(dialog,id,TBM_GETPOS,0,0));};
-    return {true,value(410),value(411),value(412)};
-}
-void refreshDrag(HWND dialog) {
-    const auto d=dragValues(dialog);
-    SetDlgItemTextW(dialog,413,(std::to_wstring(d.peak)+L" CPS").c_str());
-    SetDlgItemTextW(dialog,414,(std::to_wstring(d.length)+L" clics").c_str());
-    SetDlgItemTextW(dialog,415,(std::to_wstring(d.pauseMs)+L" ms").c_str());
-    const double cycle=(d.length-1)*1000.0/(d.peak-2)+d.pauseMs;
-    const auto tenths=unsigned(10000.0*d.length/cycle+0.5);
-    const auto average=L"≈ "+std::to_wstring(tenths/10)+L","+std::to_wstring(tenths%10)+L" CPS en moyenne";
-    SetDlgItemTextW(dialog,417,average.c_str());
-    InvalidateRect(GetDlgItem(dialog,416),nullptr,FALSE);
-}
-void drawDrag(HWND dialog,DRAWITEMSTRUCT& item) {
-    const auto d=dragValues(dialog);
-    const int width=item.rcItem.right,height=item.rcItem.bottom;
-    fill(item.hDC,0,0,width,height,Card);
-    for(int q=1;q<4;++q)fill(item.hDC,q*width/4,4,1,height-8,RGB(56,72,93));
-    DragPattern pattern;
-    std::minstd_rand preview(42);
-    for(std::int64_t t=0;t<1000000;t+=pattern.afterPress(d,preview,0,0)) {
-        const int x=7+int(t*(width-18)/1000000);
-        fill(item.hDC,x,8,3,height-16,Mint);
-    }
-}
-INT_PTR CALLBACK dragDialog(HWND dialog,UINT msg,WPARAM w,LPARAM l) {
-    auto display=[&](DragSettings d) {
-        const unsigned values[]={d.peak,d.length,d.pauseMs};
-        const unsigned lo[]={25,3,70},hi[]={40,10,450};
-        for(int i=0;i<3;++i) {
-            SendDlgItemMessageW(dialog,410+i,TBM_SETRANGE,FALSE,MAKELONG(lo[i],hi[i]));
-            SendDlgItemMessageW(dialog,410+i,TBM_SETPAGESIZE,0,i==2?10:1);
-            SendDlgItemMessageW(dialog,410+i,TBM_SETPOS,TRUE,values[i]);
-        }
-        refreshDrag(dialog);
-    };
-    switch(msg) {
-    case WM_INITDIALOG: {
-        const BOOL dark=TRUE;DwmSetWindowAttribute(dialog,20,&dark,sizeof(dark));
-        display(prefs.side[0].drag);return TRUE;
-    }
-    case WM_HSCROLL:refreshDrag(dialog);return TRUE;
-    case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLORDLG: {
-        const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(l));
-        SetTextColor(reinterpret_cast<HDC>(w),id>=413 && id<=417?Mint:Ink);
-        SetBkColor(reinterpret_cast<HDC>(w),Background);
-        return reinterpret_cast<INT_PTR>(backgroundBrush);
-    }
-    case WM_DRAWITEM: {
-        auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
-        if(item.CtlID==416)drawDrag(dialog,item);else drawButton(item);
-        return TRUE;
-    }
-    case WM_COMMAND:
-        if(LOWORD(w)==IDCANCEL){EndDialog(dialog,IDCANCEL);return TRUE;}
-        if(LOWORD(w)==418){display(DragSettings{});return TRUE;}
-        if(LOWORD(w)==IDOK){
-            prefs.side[0].drag=dragValues(dialog);
-            EndDialog(dialog,IDOK);return TRUE;
-        }
-    }
-    return FALSE;
-}
-INT_PTR CALLBACK smartDialog(HWND dialog,UINT msg,WPARAM w,LPARAM l) {
-    auto display=[&](const SmartSettings& s) {
-        const unsigned values[]={s.start.low,s.start.high,s.end.low,s.end.high,
-                                 s.duration.low,s.duration.high,s.chance};
-        for(int i=0;i<7;++i) {
-            SendDlgItemMessageW(dialog,300+i,EM_SETLIMITTEXT,i==6?3:2,0);
-            SetDlgItemInt(dialog,300+i,values[i],FALSE);
-        }
-        CheckDlgButton(dialog,307,s.adaptive?BST_CHECKED:BST_UNCHECKED);
-    };
-    switch(msg) {
-    case WM_INITDIALOG: {
-        const BOOL dark=TRUE;DwmSetWindowAttribute(dialog,20,&dark,sizeof(dark));
-        display(prefs.side[0].smart);return TRUE;
-    }
-    case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLOREDIT:case WM_CTLCOLORDLG:
-        SetTextColor(reinterpret_cast<HDC>(w),Ink);
-        SetBkColor(reinterpret_cast<HDC>(w),msg==WM_CTLCOLOREDIT?Card:Background);
-        return reinterpret_cast<INT_PTR>(msg==WM_CTLCOLOREDIT?cardBrush:backgroundBrush);
-    case WM_DRAWITEM:drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l));return TRUE;
-    case WM_COMMAND:
-        if(LOWORD(w)==IDCANCEL){EndDialog(dialog,IDCANCEL);return TRUE;}
-        if(LOWORD(w)==308){display(SmartSettings{});return TRUE;}
-        if(LOWORD(w)==IDOK) {
-            unsigned v[7]{};
-            for(int i=0;i<7;++i) {
-                BOOL valid=FALSE;
-                v[i]=GetDlgItemInt(dialog,300+i,&valid,FALSE);
-                if(!valid || v[i]>(i==6?100u:10u) || (i%2 && v[i]<v[i-1])) {
-                    MessageBoxW(dialog,L"Indique des plages croissantes de 0 à 10 ticks et une probabilité de 0 à 100 %.",L"Smart Clicking",MB_ICONWARNING);
-                    SetFocus(GetDlgItem(dialog,300+i));return TRUE;
-                }
-            }
-            if(v[1]>=v[2]) {
-                MessageBoxW(dialog,L"Le seuil bas doit rester inférieur au seuil haut.",L"Smart Clicking",MB_ICONWARNING);
-                return TRUE;
-            }
-            auto& s=prefs.side[0].smart;
-            s.start={v[0],v[1]};s.end={v[2],v[3]};s.duration={v[4],v[5]};
-            s.chance=v[6];s.adaptive=IsDlgButtonChecked(dialog,307)==BST_CHECKED;
-            EndDialog(dialog,IDOK);return TRUE;
-        }
-    }
-    return FALSE;
 }
 bool showReport(bool folder) {
     const auto& file=journal.path();
@@ -549,144 +279,380 @@ bool showReport(bool folder) {
     }
     return reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",destination.c_str(),nullptr,nullptr,SW_SHOW))>32;
 }
+// Window code only. The input thread still receives complete preference snapshots.
+namespace view=cinnaclick::ui;
+view::Panel panel(prefs);
+constexpr UINT_PTR StatusTimer=1,TipTimer=2;
+float scale=1, mx=0,my=0,grabY=0;
+int pressed=0;
+bool trackDirty=false;
+HWND numberEdit=nullptr,searchEdit=nullptr;
+HFONT editFont=nullptr;
+HBRUSH fieldBrush=nullptr;
+int px(float x){return int(std::lround(x*scale));}
+void repaint(){InvalidateRect(window,nullptr,FALSE);}
+void closeTip(){
+    KillTimer(window,TipTimer);
+    if(panel.tooltip){panel.tooltip=false;repaint();}
+}
+void updateState() {
+    const auto item=handMonitor.current();
+    std::wstring detail=status(item);
+    if(item.slot)detail+=L" · Case "+std::to_wstring(item.slot);
+    if(prefs.side[0].perfectHit) {
+        const auto signal=handMonitor.hit().signal;
+        if(signal==Hit::Blocked)detail+=L" · Perfect Hit indisponible sur ce serveur";
+        if(signal==Hit::Unavailable)detail+=L" · Signal de Perfect Hit indisponible";
+    }
+    const std::wstring summary=failed.load()?L"Erreur d’entrée":
+        !enabled.load()?L"Désactivé":detail.find(L"En pause")==0?L"En pause":
+        (holding[0] || holding[1])?L"Actif":L"Prêt";
+    const std::wstring log=journal.failed.load()?L" Erreur d’écriture du journal.":
+        journal.lost.load()?L" Journal incomplet.":
+        !journal.receiving.load()?L" En attente du signal de CinnaClickHit.":L"";
+    const bool alarm=journal.failed.load()||journal.lost.load();
+    if(panel.detail!=detail || panel.state!=summary || panel.logState!=log ||
+        panel.alert!=alarm || panel.listening!=capture.load() || panel.armed!=enabled.load()){
+        panel.detail=detail;panel.state=summary;panel.armed=enabled.load();
+        panel.logState=log;panel.alert=alarm;panel.listening=capture.load();repaint();
+    }
+}
+void endEdit(bool accept=true) {
+    const int id=panel.editing;
+    if(!id)return;
+    panel.editing=0;
+    HWND editor=id==view::Search?searchEdit:numberEdit;
+    if(id!=view::Search && accept) {
+        BOOL ok=FALSE;
+        const unsigned v=GetDlgItemInt(window,302,&ok,FALSE);
+        if(ok && panel.set(id-view::Field,int(v)))save();
+    }
+    if(id==view::Search && !accept){panel.query.clear();panel.scroll=0;}
+    ShowWindow(editor,SW_HIDE);
+    if(GetForegroundWindow()==window)SetFocus(window);
+    repaint();
+}
+void beginEdit(int id) {
+    closeTip();endEdit();
+    auto b=panel.get(id).b;
+    if(!b.w)return;
+    panel.focus=0;
+    panel.follow=-1;
+    if(id!=view::Search){
+        panel.bringIntoView(id);repaint();UpdateWindow(window);b=panel.get(id).b;
+    }
+    const bool search=id==view::Search;
+    HWND editor=search?searchEdit:numberEdit;
+    const auto value=search?panel.query:std::to_wstring(panel.value(id-view::Field));
+    SetWindowTextW(editor,value.c_str());
+    panel.editing=id;
+    SetWindowPos(editor,HWND_TOP,px(b.x+(search?36:4)),px(b.cy()-9),
+        px(b.w-(search?68:8)),px(19),SWP_SHOWWINDOW);
+    SetFocus(editor);SendMessageW(editor,EM_SETSEL,0,-1);
+    repaint();
+}
+void moveFocus(bool back,bool fields=false){
+    closeTip();
+    std::vector<int> stops;
+    for(const auto& a:panel.areas) {
+        if(fields && !(a.id>=view::Field && a.id<view::Field+view::NumberCount))continue;
+        if(a.id!=view::Scroll && a.id!=view::StateTip)stops.push_back(a.id);
+    }
+    if(stops.empty())return;
+    const auto it=std::find(stops.begin(),stops.end(),panel.focus);
+    int n=int(stops.size());
+    int index=it==stops.end()?(back?n-1:0):(int(it-stops.begin())+(back?-1:1)+n)%n;
+    panel.focus=stops[index];
+    panel.bringIntoView(panel.focus);repaint();
+    if(fields)beginEdit(panel.focus);
+}
+LRESULT CALLBACK editProc(HWND control,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    if(msg==WM_KEYDOWN && (w==VK_RETURN || w==VK_ESCAPE || w==VK_TAB)){
+        int id=panel.editing;endEdit(w!=VK_ESCAPE);
+        if(w==VK_TAB){panel.focus=id;moveFocus(GetKeyState(VK_SHIFT)<0,control==numberEdit);}
+        return 0;
+    }
+    if(msg==WM_CHAR && (w==VK_RETURN || w==VK_ESCAPE || w==VK_TAB))return 0;
+    if(msg==WM_KEYDOWN && w=='A' && GetKeyState(VK_CONTROL)<0) {
+        SendMessageW(control,EM_SETSEL,0,-1);return 0;
+    }
+    if(msg==WM_KEYDOWN && control==numberEdit && (w==VK_UP || w==VK_DOWN)) {
+        const int id=panel.editing-view::Field;
+        if(id>=0 && id<view::NumberCount) {
+            const auto v=panel.bounds(id);
+            const int n=int(GetDlgItemInt(window,302,nullptr,FALSE))+(w==VK_UP?1:-1);
+            SetDlgItemInt(window,302,std::clamp(n,int(v.min),int(v.max)),FALSE);
+            SendMessageW(control,EM_SETSEL,0,-1);
+        }
+        return 0;
+    }
+    return DefSubclassProc(control,msg,w,l);
+}
+void setScale(float value) {
+    scale=value;
+    HFONT font=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    for(HWND h:{numberEdit,searchEdit})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+    if(editFont)DeleteObject(editFont);
+    editFont=font;
+}
+// This clock is local to the window. An idle window blocks in GetMessage.
+std::int64_t lastFrameUs=0;
+void advanceMotion(std::int64_t now) {
+    panel.motion.advance(panel,float(now-lastFrameUs)/1000000.f);
+    lastFrameUs=now;
+}
+void startMotion(int id) {
+    if(panel.motion.running)advanceMotion(micros());
+    panel.startMotion(id);
+    if(panel.motion.running)lastFrameUs=micros();
+}
+bool nextWindowMessage(MSG& message,HANDLE frameTimer) {
+    constexpr std::int64_t frameUs=1000000/120;
+    while(panel.motion.running) {
+        const auto now=micros();
+        const auto wait=frameUs-(now-lastFrameUs);
+        if(wait<=0) {
+            advanceMotion(now);
+            repaint();
+        }
+        if(PeekMessageW(&message,nullptr,0,0,PM_REMOVE))return message.message!=WM_QUIT;
+        if(!panel.motion.running)break;
+        if(wait<=0)continue;
+        LARGE_INTEGER due{};due.QuadPart=-wait*10;
+        const bool armed=frameTimer && SetWaitableTimer(frameTimer,&due,0,nullptr,nullptr,FALSE);
+        MsgWaitForMultipleObjectsEx(armed?1:0,armed?&frameTimer:nullptr,
+            armed?INFINITE:DWORD((wait+999)/1000),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+    }
+    return GetMessageW(&message,nullptr,0,0)>0;
+}
+void activate(int id){
+    if(capture.load() && id!=view::Bind)capture=false;
+    closeTip();
+    if(id==view::Close){PostMessageW(window,WM_CLOSE,0,0);return;}
+    if(id==view::Minimize){ShowWindow(window,SW_MINIMIZE);return;}
+    if(id==view::Stop){
+        if(auto tid=inputThreadId.load())PostThreadMessageW(tid,WM_APP+10,0,0);
+    } else if(id==view::Bind) {
+        capture=!capture.load();SetFocus(window);
+    } else if(id==view::Compare || id==view::Folder){
+        if(!showReport(id==view::Folder))MessageBoxW(window,L"Le journal local est inaccessible.",L"CinnaClick",MB_OK|MB_ICONERROR);
+    } else if(id==view::Search || (id>=view::Field && id<view::Field+view::NumberCount)){
+        beginEdit(id);return;
+    } else if(id==view::ClearSearch){
+        panel.query.clear();panel.scroll=0;beginEdit(view::Search);return;
+    } else if(id==view::ShowDrag){
+        startMotion(id);
+        panel.query.clear();panel.group=view::All;panel.open[view::Drag]=true;
+        repaint();UpdateWindow(window);panel.bringIntoView(view::Toggle+view::Drag);
+        panel.bringIntoView(view::ResetDrag);panel.focus=view::Toggle+view::Drag;
+    } else {
+        if(id>=view::Nav && id<=view::Nav+view::Filters)panel.scroll=0;
+        startMotion(id);
+        if(panel.act(id))save();
+    }
+    panel.hover=0;updateState();repaint();
+}
+void slide(int id){
+    if(id==view::Scroll){
+        panel.follow=-1;
+        if(panel.thumbTravel>0)panel.scroll=std::clamp((my-grabY-view::Panel::top)/panel.thumbTravel,0.f,1.f)*panel.maxScroll;
+    } else if(id>=view::Track && id<view::Track+view::NumberCount) {
+        auto b=panel.get(id).b.pad(4);
+        if(b.w<=0)return;
+        auto range=panel.bounds(id-view::Track);
+        float f=std::clamp((mx-b.x)/b.w,0.f,1.f);
+        trackDirty|=panel.set(id-view::Track,int(std::lround(range.min+f*(range.max-range.min))));
+    } else return;
+    repaint();
+}
+void finishPress(){
+    pressed=0;
+    if(GetCapture()==window)ReleaseCapture();
+    if(trackDirty){trackDirty=false;save();}
+}
+void moveMouse(LPARAM l){
+    mx=GET_X_LPARAM(l)/scale;my=GET_Y_LPARAM(l)/scale;
+}
+std::unique_ptr<Gdiplus::Bitmap> panelBuffer;
+void paintPanel(HWND hwnd){
+    PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);
+    RECT client{};GetClientRect(hwnd,&client);
+    if(client.right>0 && client.bottom>0){
+        panel.width=client.right/scale;panel.height=client.bottom/scale;
+        if(!panelBuffer || panelBuffer->GetWidth()!=UINT(client.right) || panelBuffer->GetHeight()!=UINT(client.bottom))
+            panelBuffer=std::make_unique<Gdiplus::Bitmap>(client.right,client.bottom,PixelFormat32bppPARGB);
+        {
+            Gdiplus::Graphics g(panelBuffer.get());g.ScaleTransform(scale,scale);
+            panel.paint(g,mx,my);
+        }
+        if(panel.editing>=view::Field) {
+            const auto field=panel.get(panel.editing).b;
+            if(field.w>0)SetWindowPos(numberEdit,nullptr,px(field.x+4),px(field.cy()-9),
+                0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        Gdiplus::Graphics output(dc);
+        output.DrawImage(panelBuffer.get(),0,0,client.right,client.bottom);
+    }
+    EndPaint(hwnd,&ps);
+}
 LRESULT CALLBACK windowProc(HWND hwnd,UINT message,WPARAM w,LPARAM l) {
     switch(message) {
     case WM_CREATE: {
-        window=hwnd;
-        const auto make=[&](const wchar_t* type,const wchar_t* title,DWORD style,int x,int y,int width,int height,int id) {
-            auto child=CreateWindowExW(0,type,title,WS_CHILD|WS_VISIBLE|WS_TABSTOP|style,x,y,width,height,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
-            SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(bodyFont),TRUE);return child;
+        window=hwnd;panel.resetPanels();panel.key=keyName(prefs.key);
+        const auto make=[&](int id,DWORD style){
+            HWND h=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL|style,0,0,1,1,hwnd,
+                reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+            SetWindowSubclass(h,editProc,1,0);SendMessageW(h,EM_SETLIMITTEXT,id==301?54:3,0);
+            return h;
         };
-        bindButton=make(L"BUTTON",keyName(prefs.key).c_str(),BS_OWNERDRAW,414,11,188,36,BindId);
-        for(unsigned i=0;i<2;++i) {
-            const int y=panelTop(i);
-            if(i) {
-                rightBox=make(L"BUTTON",L"Clic droit",BS_AUTOCHECKBOX,44,y+9,112,30,RightId);
-                SendMessageW(rightBox,WM_SETFONT,reinterpret_cast<WPARAM>(statusFont),TRUE);
-                SendMessageW(rightBox,BM_SETCHECK,prefs.side[1].active?BST_CHECKED:BST_UNCHECKED,0);
-            }
-            for(unsigned k=0;k<2;++k) {
-                const auto ix=2*i+k;
-                rateEdit[ix]=make(L"EDIT",L"",ES_NUMBER|ES_CENTER|WS_BORDER|ES_AUTOHSCROLL,k?520:402,y+13,60,24,RateBase+int(ix));
-                SendMessageW(rateEdit[ix],EM_SETLIMITTEXT,2,0);
-            }
-            refreshRates(i);
-            make(L"BUTTON",L"Tout",BS_OWNERDRAW,432,y+46,69,27,AllBase+int(i));
-            make(L"BUTTON",L"Aucun",BS_OWNERDRAW,509,y+46,71,27,ClearBase+int(i));
-            for(int j=0;j<9;++j)
-                make(L"BUTTON",std::to_wstring(j+1).c_str(),BS_OWNERDRAW,44+j*60,y+83,56,39,SlotBase+9*int(i)+j);
-        }
-        make(L"BUTTON",L"Classique",BS_OWNERDRAW,150,panelTop(0)+9,87,30,ClassicId);
-        make(L"BUTTON",L"Drag Click",BS_OWNERDRAW,239,panelTop(0)+9,90,30,DragId);
-        dragOptions=make(L"BUTTON",L"Personnaliser",BS_OWNERDRAW,470,panelTop(0)+9,110,30,DragOptionsId);
-        refreshMode();
-        perfectBox=make(L"BUTTON",L"Perfect Hit",BS_AUTOCHECKBOX,44,422,148,28,PerfectId);
-        SendMessageW(perfectBox,WM_SETFONT,reinterpret_cast<WPARAM>(statusFont),TRUE);
-        SendMessageW(perfectBox,BM_SETCHECK,prefs.side[0].perfectHit?BST_CHECKED:BST_UNCHECKED,0);
-        leadBox=make(L"BUTTON",L"Anticipation · 460 ms",BS_AUTOCHECKBOX,211,422,194,28,LeadId);
-        SendMessageW(leadBox,BM_SETCHECK,prefs.side[0].anticipate?BST_CHECKED:BST_UNCHECKED,0);
-        EnableWindow(leadBox,prefs.side[0].perfectHit);
-        smartBox=make(L"BUTTON",L"Smart Clicking",BS_AUTOCHECKBOX,44,480,167,28,SmartId);
-        SendMessageW(smartBox,WM_SETFONT,reinterpret_cast<WPARAM>(statusFont),TRUE);
-        SendMessageW(smartBox,BM_SETCHECK,prefs.side[0].smart.enabled?BST_CHECKED:BST_UNCHECKED,0);
-        make(L"BUTTON",L"Réglages",BS_OWNERDRAW,462,479,117,30,SmartOptionsId);
-        limiterBox=make(L"BUTTON",L"CPS Limiter",BS_AUTOCHECKBOX,44,532,167,28,LimiterId);
-        SendMessageW(limiterBox,WM_SETFONT,reinterpret_cast<WPARAM>(statusFont),TRUE);
-        SendMessageW(limiterBox,BM_SETCHECK,prefs.limiter.enabled?BST_CHECKED:BST_UNCHECKED,0);
-        limitSlider=make(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS,212,535,248,23,LimitSliderId);
-        SendMessageW(limitSlider,TBM_SETRANGE,FALSE,MAKELONG(1,40));
-        SendMessageW(limitSlider,TBM_SETPAGESIZE,0,1);
-        SendMessageW(limitSlider,TBM_SETPOS,TRUE,prefs.limiter.maximum);
-        inventoryBox=make(L"BUTTON",L"Pause en inventaire ou coffre",BS_AUTOCHECKBOX,26,593,287,26,InventoryId);
-        SendMessageW(inventoryBox,BM_SETCHECK,prefs.side[0].noInventory?BST_CHECKED:BST_UNCHECKED,0);
-        pickaxeBox=make(L"BUTTON",L"Pause du clic gauche avec une pioche",BS_AUTOCHECKBOX,314,593,294,26,PickaxeId);
-        SendMessageW(pickaxeBox,BM_SETCHECK,prefs.side[0].noPickaxe?BST_CHECKED:BST_UNCHECKED,0);
-        journalBox=make(L"BUTTON",L"Journal local",BS_AUTOCHECKBOX,26,623,144,28,JournalId);
-        SendMessageW(journalBox,BM_SETCHECK,prefs.journal?BST_CHECKED:BST_UNCHECKED,0);
-        make(L"BUTTON",L"Dossier CSV",BS_OWNERDRAW,460,621,142,30,FolderId);
-        make(L"BUTTON",L"Comparer",BS_OWNERDRAW,310,657,142,36,ReportId);
-        make(L"BUTTON",L"Tout arrêter",BS_OWNERDRAW,460,657,142,36,StopId);
-        SetTimer(hwnd,1,200,nullptr);return 0;
+        searchEdit=make(301,ES_LEFT);numberEdit=make(302,ES_NUMBER|ES_CENTER);
+        fieldBrush=CreateSolidBrush(RGB(16,22,34));setScale(scale);
+        SetTimer(hwnd,StatusTimer,250,nullptr);updateState();return 0;
     }
-    case WM_HSCROLL:
-        if(reinterpret_cast<HWND>(l)!=limitSlider)break;
-        if(LOWORD(w)!=TB_THUMBTRACK) {
-            const auto v=unsigned(SendMessageW(limitSlider,TBM_GETPOS,0,0));
-            if(v!=prefs.limiter.maximum){prefs.limiter.maximum=v;save();}
+    case WM_NCCALCSIZE:return 0;
+    case WM_GETMINMAXINFO:{
+        auto mm=reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMinTrackSize={px(734),px(630)};return 0;
+    }
+    case WM_NCHITTEST:{
+        POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&pt);
+        RECT r{};GetClientRect(hwnd,&r);
+        const int border=px(6);
+        bool west=pt.x<border,east=pt.x>=r.right-border;
+        if(pt.y<border)return west?HTTOPLEFT:east?HTTOPRIGHT:HTTOP;
+        if(pt.y>=r.bottom-border)return west?HTBOTTOMLEFT:east?HTBOTTOMRIGHT:HTBOTTOM;
+        if(west || east)return west?HTLEFT:HTRIGHT;
+        if(pt.y<px(75) && !panel.hit(pt.x/scale,pt.y/scale))return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_DPICHANGED:{
+        const RECT r=*reinterpret_cast<RECT*>(l);
+        setScale(HIWORD(w)/96.f);
+        SetWindowPos(hwnd,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_SIZE:
+        if(w==SIZE_MINIMIZED){panel.motion.running=false;panel.follow=-1;}
+        else {endEdit();closeTip();repaint();}
+        return 0;
+    case WM_NCLBUTTONDOWN:endEdit();closeTip();break;
+    case WM_ACTIVATE:
+        if(LOWORD(w)==WA_INACTIVE){endEdit();capture=false;closeTip();panel.hover=0;updateState();}
+        break;
+    case WM_COMMAND:
+        if(HIWORD(w)==EN_CHANGE && LOWORD(w)==301 && panel.editing==view::Search){
+            wchar_t query[56]{};GetWindowTextW(searchEdit,query,56);
+            panel.query=query;panel.scroll=0;panel.hover=0;repaint();
         }
-        redraw();return 0;
-    case WM_COMMAND: {
-        const int id=LOWORD(w);
-        if(id>=RateBase && id<RateBase+4 && HIWORD(w)==EN_KILLFOCUS) {
-            commitRate(unsigned(id-RateBase));return 0;
-        }
-        if(HIWORD(w)!=BN_CLICKED) break;
-        if(id==BindId) {capture=true;redraw(true);SetFocus(hwnd);return 0;}
-        if(id==StopId) {if(const auto tid=inputThreadId.load())PostThreadMessageW(tid,WM_APP+10,0,0);return 0;}
-        if(id==ReportId || id==FolderId) {
-            if(!showReport(id==FolderId)) MessageBoxW(hwnd,L"Le journal local est inaccessible.",L"CinnaClick",MB_OK|MB_ICONERROR);
+        return 0;
+    case WM_CTLCOLOREDIT:{
+        const auto dc=reinterpret_cast<HDC>(w);SetTextColor(dc,RGB(227,240,255));
+        SetBkColor(dc,RGB(16,22,34));return reinterpret_cast<LPARAM>(fieldBrush);
+    }
+    case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:{
+        moveMouse(l);closeTip();endEdit();SetFocus(hwnd);panel.focus=0;
+        int id=panel.hit(mx,my);
+        if(id!=view::Bind)capture=false;
+        if(message==WM_RBUTTONDOWN){
+            if(id>=view::Toggle && id<view::Toggle+view::Pick)activate(view::Expand+id-view::Toggle);
+            else if(id>=view::Expand && id<view::Expand+view::Pick)activate(id);
             return 0;
         }
-        if(id==ClassicId || id==DragId) {
-            if(prefs.side[0].drag.enabled==(id==DragId))return 0;
-            prefs.side[0].drag.enabled=id==DragId;
-            refreshMode();
-        }else if(id==DragOptionsId) {
-            if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(203),hwnd,dragDialog,0)!=IDOK)return 0;
+        if(id){
+            pressed=id;SetCapture(hwnd);
+            if(id==view::Scroll)grabY=my-panel.get(id).b.y;
+            slide(id);
         }
-        else if(id==LimiterId) prefs.limiter.enabled=SendMessageW(limiterBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==JournalId) prefs.journal=SendMessageW(journalBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==RightId) prefs.side[1].active=SendMessageW(rightBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==PerfectId) {
-            prefs.side[0].perfectHit=SendMessageW(perfectBox,BM_GETCHECK,0,0)==BST_CHECKED;
-            EnableWindow(leadBox,prefs.side[0].perfectHit);
-        }
-        else if(id==SmartId) prefs.side[0].smart.enabled=SendMessageW(smartBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==SmartOptionsId) {
-            if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(202),hwnd,smartDialog,0)!=IDOK) return 0;
-        }
-        else if(id==LeadId) prefs.side[0].anticipate=SendMessageW(leadBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==InventoryId) prefs.side[0].noInventory=prefs.side[1].noInventory=SendMessageW(inventoryBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id==PickaxeId) prefs.side[0].noPickaxe=SendMessageW(pickaxeBox,BM_GETCHECK,0,0)==BST_CHECKED;
-        else if(id>=SlotBase && id<SlotBase+18) prefs.side[(id-SlotBase)/9].slots^=slotBit((id-SlotBase)%9+1);
-        else if(id>=AllBase && id<AllBase+2) prefs.side[id-AllBase].slots=AllSlots;
-        else if(id>=ClearBase && id<ClearBase+2) prefs.side[id-ClearBase].slots=0;
-        else break;
-        save();redraw(true);return 0;
+        repaint();return 0;
     }
-    case Binding: if(w){prefs.key=static_cast<unsigned>(w);save();}redraw(true);return 0;
-    case Refresh:case WM_TIMER: redraw();return 0;
-    case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC: {
-        const auto control=reinterpret_cast<HWND>(l);
-        const bool panel=control && (control==rightBox || control==perfectBox || control==leadBox || control==smartBox
-            || control==limiterBox || control==limitSlider);
-        SetTextColor(reinterpret_cast<HDC>(w),Ink);SetBkColor(reinterpret_cast<HDC>(w),panel?Card:Background);
-        return reinterpret_cast<LRESULT>(panel?cardBrush:backgroundBrush);
+    case WM_LBUTTONUP:{
+        moveMouse(l);int id=pressed;
+        if(!id)return 0;
+        slide(id);finishPress();
+        if(id==panel.hit(mx,my) && id!=view::Scroll && id!=view::StateTip &&
+           !(id>=view::Track && id<view::Track+view::NumberCount))activate(id);
+        return 0;
     }
-    case WM_CTLCOLOREDIT:
-        SetTextColor(reinterpret_cast<HDC>(w),Ink);SetBkColor(reinterpret_cast<HDC>(w),Background);return reinterpret_cast<LRESULT>(backgroundBrush);
-    case WM_DRAWITEM:drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l));return TRUE;
+    case WM_CAPTURECHANGED:case WM_CANCELMODE:if(pressed)finishPress();return 0;
+    case WM_MOUSEMOVE:{
+        moveMouse(l);
+        if(pressed){slide(pressed);return 0;}
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);
+        const int id=panel.hit(mx,my);
+        if(panel.hover!=id){
+            closeTip();panel.hover=id;
+            if(id && !panel.get(id).tip.empty())SetTimer(hwnd,TipTimer,380,nullptr);
+            repaint();
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:panel.hover=0;closeTip();repaint();return 0;
+    case WM_SETCURSOR:
+        if(LOWORD(l)==HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr,panel.hover==view::Search?IDC_IBEAM:
+                panel.hover>0 && panel.hover!=view::StateTip?IDC_HAND:IDC_ARROW));return TRUE;
+        }
+        break;
+    case WM_MOUSEWHEEL:{
+        closeTip();endEdit();
+        if(!pressed) {
+            panel.follow=-1;
+            panel.scroll=std::clamp(panel.scroll-GET_WHEEL_DELTA_WPARAM(w)*64.f/WHEEL_DELTA,0.f,panel.maxScroll);
+            panel.hover=0;panel.focus=0;repaint();
+        }
+        return 0;
+    }
+    case WM_KEYDOWN:{
+        if(capture.load())return 0;
+        if(w==VK_ESCAPE){
+            if(!panel.query.empty()){panel.query.clear();panel.scroll=0;}
+            panel.focus=0;closeTip();repaint();return 0;
+        }
+        if(w=='F' && GetKeyState(VK_CONTROL)<0){beginEdit(view::Search);return 0;}
+        if(w==VK_TAB){moveFocus(GetKeyState(VK_SHIFT)<0);return 0;}
+        if(w==VK_NEXT || w==VK_PRIOR){
+            panel.follow=-1;
+            panel.scroll=std::clamp(panel.scroll+(w==VK_NEXT?1:-1)*(panel.height-130),0.f,panel.maxScroll);
+            panel.hover=panel.focus=0;closeTip();repaint();return 0;
+        }
+        int id=panel.focus;
+        if(id && (w==VK_SPACE || w==VK_RETURN) && !(l&(1LL<<30))) {
+            if(id>=view::Track && id<view::Track+view::NumberCount)id+=view::Field-view::Track;
+            if(panel.get(id).id)activate(id);
+            return 0;
+        }
+        if(id>=view::Track && id<view::Track+view::NumberCount && (w==VK_RIGHT || w==VK_LEFT)) {
+            int n=id-view::Track;
+            if(panel.set(n,int(panel.value(n))+(w==VK_RIGHT?1:-1))){save();repaint();}
+            return 0;
+        }
+        break;
+    }
+    case Binding:if(w){prefs.key=static_cast<unsigned>(w);panel.key=keyName(prefs.key);save();}updateState();repaint();return 0;
+    case Refresh:updateState();return 0;
+    case WM_TIMER:
+        if(w==TipTimer){
+            KillTimer(hwnd,TipTimer);
+            if(!pressed && panel.hover && !panel.editing && !capture.load()){panel.tooltip=true;repaint();}
+        }else if(w==StatusTimer && !IsIconic(hwnd))updateState();
+        return 0;
     case WM_ERASEBKGND:return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps{};const auto dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);
-        const auto buffer=CreateCompatibleDC(dc);const auto bitmap=CreateCompatibleBitmap(dc,r.right,r.bottom);const auto old=SelectObject(buffer,bitmap);
-        paint(buffer);BitBlt(dc,0,0,r.right,r.bottom,buffer,0,0,SRCCOPY);SelectObject(buffer,old);DeleteObject(bitmap);DeleteDC(buffer);EndPaint(hwnd,&ps);return 0;
-    }
-    case WM_CLOSE:
-        for(unsigned i=0;i<4;++i) if(GetFocus()==rateEdit[i]) commitRate(i);
-        DestroyWindow(hwnd);return 0;
-    case WM_DESTROY:quitRequested=true;KillTimer(hwnd,1);PostQuitMessage(0);return 0;
+    case WM_PAINT:paintPanel(hwnd);return 0;
+    case WM_CLOSE:endEdit();finishPress();DestroyWindow(hwnd);return 0;
+    case WM_DESTROY:panelBuffer.reset();panel.motion.running=false;quitRequested=true;KillTimer(hwnd,StatusTimer);KillTimer(hwnd,TipTimer);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,message,w,l);
 }
 }
+
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     const HANDLE single=CreateMutexW(nullptr,TRUE,L"Local\\CinnaClick.1");
     if(!single || GetLastError()==ERROR_ALREADY_EXISTS) {if(single)CloseHandle(single);MessageBoxW(nullptr,L"CinnaClick est deja ouvert.",L"CinnaClick",MB_OK);return 0;}
     QueryPerformanceFrequency(&frequency);
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};
     if(!InitCommonControlsEx(&controls))return 1;
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     wchar_t path[32768]{};GetModuleFileNameW(nullptr,path,32768);iniPath=path;
     iniPath=iniPath.substr(0,iniPath.find_last_of(L"\\/")+1)+L"CinnaClick.ini";
     prefs=loadPreferences(iniPath);
@@ -701,21 +667,32 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         handMonitor.start(mods);
         journal.start(std::wstring(local)+L"\\CinnaClick\\Combats",mods+L"\\CinnaClickHit.settings.json");
     } else journal.failed=true;
-    HDC screen=GetDC(nullptr);const auto dpi=GetDeviceCaps(screen,LOGPIXELSY);ReleaseDC(nullptr,screen);
-    const auto font=[&](int size,int weight){return CreateFontW(-MulDiv(size,dpi,72),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");};
-    bodyFont=font(10,FW_NORMAL);titleFont=font(23,FW_BOLD);statusFont=font(12,FW_SEMIBOLD);
-    backgroundBrush=CreateSolidBrush(Background);cardBrush=CreateSolidBrush(Card);
-    WNDCLASSEXW type{sizeof(type)};type.lpfnWndProc=windowProc;type.hInstance=instance;type.lpszClassName=L"CinnaClickWindow";type.hCursor=LoadCursorW(nullptr,IDC_ARROW);type.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
-    RegisterClassExW(&type);
-    RECT size{0,0,626,708};const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN;AdjustWindowRectEx(&size,style,FALSE,0);
-    window=CreateWindowExW(0,type.lpszClassName,L"CinnaClick - AutoClicker Cinnabar",style,CW_USEDEFAULT,CW_USEDEFAULT,size.right-size.left,size.bottom-size.top,nullptr,nullptr,instance,nullptr);
-    if(!window) return 1;
+    ULONG_PTR token=0;Gdiplus::GdiplusStartupInput startup;
+    if(Gdiplus::GdiplusStartup(&token,&startup,nullptr)!=Gdiplus::Ok)return 1;
+    HICON icon=LoadIconW(instance,MAKEINTRESOURCEW(101));
+    WNDCLASSEXW type{sizeof(type)};type.lpfnWndProc=windowProc;type.hInstance=instance;
+    type.lpszClassName=L"CinnaClickWindow";type.hCursor=LoadCursorW(nullptr,IDC_ARROW);type.hIcon=icon;
+    if(!RegisterClassExW(&type))return 1;
+    RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    const int width=work.right-work.left,height=work.bottom-work.top;
+    scale=std::min({GetDpiForSystem()/96.f,(width-16)/734.f,(height-16)/630.f});
+    const int w=std::min(px(974),width-16),h=std::min(px(654),height-16);
+    const DWORD style=WS_POPUP|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN;
+    window=CreateWindowExW(0,type.lpszClassName,L"CinnaClick - AutoClicker Cinnabar",style,
+        work.left+(width-w)/2,work.top+(height-h)/2,w,h,nullptr,nullptr,instance,nullptr);
+    if(!window)return 1;
     const BOOL dark=TRUE;DwmSetWindowAttribute(window,20,&dark,sizeof(dark));
+    const DWORD rounded=2;DwmSetWindowAttribute(window,33,&rounded,sizeof(rounded));
+    const MARGINS frame{1,1,1,1};DwmExtendFrameIntoClientArea(window,&frame);
     ShowWindow(window,show);UpdateWindow(window);
     std::thread input(inputMain);MSG message{};
-    while(GetMessageW(&message,nullptr,0,0)>0) {
-        if(!IsDialogMessageW(window,&message)){TranslateMessage(&message);DispatchMessageW(&message);}
+    const HANDLE frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+        TIMER_MODIFY_STATE|SYNCHRONIZE);
+    while(nextWindowMessage(message,frameTimer)) {
+        TranslateMessage(&message);DispatchMessageW(&message);
     }
-    if(const auto id=inputThreadId.load()) PostThreadMessageW(id,QuitWorker,0,0);
-    input.join();journal.finish();DeleteObject(bodyFont);DeleteObject(titleFont);DeleteObject(statusFont);DeleteObject(backgroundBrush);DeleteObject(cardBrush);CloseHandle(single);return 0;
+    if(frameTimer)CloseHandle(frameTimer);
+    if(const auto id=inputThreadId.load())PostThreadMessageW(id,QuitWorker,0,0);
+    input.join();journal.finish();DeleteObject(editFont);DeleteObject(fieldBrush);
+    Gdiplus::GdiplusShutdown(token);CloseHandle(single);return 0;
 }

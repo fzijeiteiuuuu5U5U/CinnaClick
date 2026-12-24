@@ -24,6 +24,7 @@ inline Preferences loadPreferences(const std::wstring& path) {
     p.journal=number(L"CinnaClick",L"Journal",1)!=0;
     p.limiter.enabled=number(L"CpsLimiter",L"Enabled",0)!=0;
     p.limiter.maximum=std::clamp(number(L"CpsLimiter",L"MaxCPS",p.limiter.maximum),1u,40u);
+    p.side[0].active=number(L"CinnaClick",L"LeftEnabled",1)!=0;
     p.side[1].active=number(L"CinnaClick",L"RightEnabled",0)!=0;
     p.side[0].noPickaxe=number(L"CinnaClick",L"NoPickaxe",1)!=0;
     p.side[0].perfectHit=number(L"Left",L"PerfectHit",0)!=0;
@@ -66,8 +67,15 @@ inline Preferences loadPreferences(const std::wstring& path) {
 }
 
 inline bool savePreferences(const std::wstring& path,const Preferences& p) {
+    // Profile writes are synchronous. A single toggle should not flush every
+    // unrelated option on the UI thread before the first animation frame.
+    const auto store=[&](const wchar_t* section,const wchar_t* key,const std::wstring& value){
+        wchar_t current[32]{};
+        GetPrivateProfileStringW(section,key,L"",current,32,path.c_str());
+        return value==current || WritePrivateProfileStringW(section,key,value.c_str(),path.c_str())!=FALSE;
+    };
     const auto number=[&](const wchar_t* section,const wchar_t* key,unsigned value){
-        return WritePrivateProfileStringW(section,key,std::to_wstring(value).c_str(),path.c_str())!=FALSE;
+        return store(section,key,std::to_wstring(value));
     };
     const auto& smart=p.side[0].smart;
     if(!number(L"CpsLimiter",L"Enabled",p.limiter.enabled)
@@ -89,6 +97,7 @@ inline bool savePreferences(const std::wstring& path,const Preferences& p) {
         || !number(L"CinnaClick",L"Journal",p.journal)
         || !number(L"CinnaClick",L"NoInventory",p.side[0].noInventory)
         || !number(L"CinnaClick",L"NoPickaxe",p.side[0].noPickaxe)
+        || !number(L"CinnaClick",L"LeftEnabled",p.side[0].active)
         || !number(L"CinnaClick",L"RightEnabled",p.side[1].active)
         || !number(L"Left",L"PerfectHit",p.side[0].perfectHit)
         || !number(L"Left",L"Anticipate",p.side[0].anticipate)) return false;
@@ -99,7 +108,7 @@ inline bool savePreferences(const std::wstring& path,const Preferences& p) {
         for(unsigned slot=1;slot<=9;++slot) if(s.allows(slot)) allowed+=wchar_t(L'0'+slot);
         if(allowed.empty()) allowed=L"-";
         if(!number(section,L"MinCPS",s.minCps) || !number(section,L"MaxCPS",s.maxCps)
-            || !WritePrivateProfileStringW(section,L"Slots",allowed.c_str(),path.c_str())) return false;
+            || !store(section,L"Slots",allowed)) return false;
     }
     return true;
 }

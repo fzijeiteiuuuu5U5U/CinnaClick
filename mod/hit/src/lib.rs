@@ -9,6 +9,10 @@ struct Mod;
 const SAMPLE_MS: u64 = 10;
 const TICK_MS: u64 = 50;
 const FLASH_TICKS: u64 = 10;
+const REACQUIRE_MS: u64 = 300;
+// Match the desktop's 460 ms deadline and its +/-10 ms air-click guard.
+const RECOVERY_MS: u64 = 460;
+const GUARD_MS: u64 = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Signal {
@@ -28,6 +32,25 @@ struct Target {
     life: u64,
 }
 
+enum Observation {
+    Reset,
+    Miss(u64, i32),
+    Visible(Target, bool, bool, u8),
+}
+
+#[derive(Clone, Copy)]
+struct Contact {
+    actor: Target,
+    seen: u64,
+    onset: Option<u64>,
+}
+
+impl Contact {
+    fn valid(self, now: u64) -> bool {
+        now.saturating_sub(self.seen) <= REACQUIRE_MS
+    }
+}
+
 #[derive(Default)]
 struct Observer {
     feed: combat::Feed,
@@ -38,11 +61,12 @@ struct Observer {
     policy_revision: Option<u64>,
     blocked: bool,
     target: Option<Target>,
+    contact: Option<Contact>,
     was_hurt: bool,
     onset: Option<u64>,
     epoch: u16,
     last_poll: Option<u64>,
-    published: Option<(Signal, u16, u64, u64, u64, u8)>,
+    published: Option<(Signal, u16, u64, u64, u64, u8, u64)>,
 }
 
 // Compare a one-tick horizontal slowdown with unchanged movement, using the
@@ -94,7 +118,7 @@ fn movement(world: &player_state::WorldObservation, actor: &player_state::Actor)
     }
 }
 
-fn current_target(smart_blocked: bool) -> Result<Option<(Target, bool, bool, u8)>, String> {
+fn current_target(smart_blocked: bool) -> Result<Observation, String> {
     // No keyboard, pointer-button or text events are requested.
     let controls = input::read_selected_controls(&input::Selection {
         keys_pressed: Some(vec![]),
@@ -103,20 +127,20 @@ fn current_target(smart_blocked: bool) -> Result<Option<(Target, bool, bool, u8)
         events: false,
     })?;
     if !controls.focused || !controls.gameplay || controls.panel_open {
-        return Ok(None);
+        return Ok(Observation::Reset);
     }
     let Some(world) = player_state::read_world()? else {
-        return Ok(None);
+        return Ok(Observation::Reset);
     };
     if !world.alive {
-        return Ok(None);
+        return Ok(Observation::Reset);
     }
     // Cinnabar computes hittable using its own attack ray, reach and occlusion.
     // Never choose a different target if the ray's actor is absent or ambiguous.
     let rows = player_state::read_actors_limited(16)?;
     let mut hits = rows.iter().filter(|row| row.actor.hittable == Some(true));
     let Some(row) = hits.next() else {
-        return Ok(None);
+        return Ok(Observation::Miss(world.session, world.dimension));
     };
     let a = &row.actor;
     if hits.next().is_some()
@@ -129,16 +153,16 @@ fn current_target(smart_blocked: bool) -> Result<Option<(Target, bool, bool, u8)
             && a.health.is_none()
             && !row.max_health.is_some_and(|h| h.is_finite() && h > 0.0))
     {
-        return Ok(None);
+        return Ok(Observation::Reset);
     }
     let lives = player_state::read_actor_lives(&[a.runtime_id])?;
     let Some(Some(life)) = lives.first() else {
-        return Ok(None);
+        return Ok(Observation::Reset);
     };
     if life.dead {
-        return Ok(None);
+        return Ok(Observation::Reset);
     }
-    Ok(Some((
+    Ok(Observation::Visible(
         Target {
             session: a.session,
             dimension: a.dimension,
@@ -154,7 +178,7 @@ fn current_target(smart_blocked: bool) -> Result<Option<(Target, bool, bool, u8)
         } else {
             1
         },
-    )))
+    ))
 }
 
 impl Observer {
@@ -200,14 +224,33 @@ impl Observer {
                     )
                 });
         }
+        let continuous = continuous && !self.feed.interrupted();
+        if !continuous {
+            self.contact = None;
+        }
         let observation = if self.blocked {
-            Ok(None)
+            Ok(Observation::Reset)
         } else {
             current_target(self.smart_blocked)
         };
         let (target, hurt, player, smart) = match observation {
-            Ok(Some(pair)) => pair,
+            Ok(Observation::Visible(actor, hurt, player, smart)) => (actor, hurt, player, smart),
             other => {
+                // Only an empty ray can preserve timing. Never make a missed
+                // target actionable, and never extend the expiry on a miss.
+                self.contact = match &other {
+                    Ok(Observation::Miss(session, dimension)) => self.contact.filter(|c| {
+                        c.valid(now)
+                            && c.actor.session == *session
+                            && c.actor.dimension == *dimension
+                    }),
+                    _ => None,
+                };
+                if let Some(c) = &mut self.contact {
+                    if self.feed.just_hurt(c.actor) {
+                        c.onset = Some(now);
+                    }
+                }
                 self.target = None;
                 self.onset = None;
                 self.smart = if self.blocked || self.smart_blocked {
@@ -224,20 +267,43 @@ impl Observer {
                 };
             }
         };
-        // Require an observed rising edge on this exact life. A target already
-        // flashing on acquisition has an unknown start, so wait for its end.
+        // A re-entry always gets a fresh epoch, invalidating pending presses.
+        // Recover the clock only for a still flashing actor of the same life.
         if self.target != Some(target) || !continuous {
             self.epoch = self.epoch % 8191 + 1;
-            self.onset = None;
-        } else if hurt && (!self.was_hurt || self.feed.just_hurt(target)) {
-            // A new hit can arrive before the previous tint disappears.
-            // Invalidate that prediction even if the boolean hasn't changed.
+            self.onset = self
+                .contact
+                .filter(|c| hurt && c.valid(now) && c.actor == target)
+                .and_then(|c| {
+                    if self.feed.just_hurt(target) {
+                        Some(now)
+                    } else {
+                        c.onset
+                    }
+                })
+                .filter(|start| now.saturating_sub(*start) < FLASH_TICKS * TICK_MS);
+        } else if hurt && self.feed.just_hurt(target) {
+            // New damage supersedes even an active tint.
             self.onset = Some(now);
+        } else if hurt && !self.was_hurt {
+            // The previous, untinted sample can have a matching damage event.
+            // Reuse it only across this continuous same-life transition.
+            self.onset = self.contact.and_then(|c| c.onset).or(Some(now));
         }
         self.target = Some(target);
         self.smart = smart;
         self.player = player;
         self.was_hurt = hurt;
+        // A combat event can precede the visual tint by one frame.
+        self.contact = Some(Contact {
+            actor: target,
+            seen: now,
+            onset: if hurt {
+                self.onset
+            } else {
+                self.feed.just_hurt(target).then_some(now)
+            },
+        });
         if !hurt {
             self.onset = None;
             Signal::Ready
@@ -250,6 +316,15 @@ impl Observer {
         }
     }
 
+    fn awaiting_return(&self, now: u64) -> bool {
+        self.target.is_none()
+            && self
+                .contact
+                .filter(|c| c.valid(now))
+                .and_then(|c| c.onset)
+                .is_some_and(|start| now.saturating_sub(start).abs_diff(RECOVERY_MS) <= GUARD_MS)
+    }
+
     fn poll(&mut self) {
         let Ok(clock) = clock::read_local_time() else {
             *self = Self::default();
@@ -257,8 +332,12 @@ impl Observer {
         };
         let now = clock.unix_ms;
         let gap = self.last_poll.and_then(|t| now.checked_sub(t));
-        if gap.is_some_and(|dt| dt < SAMPLE_MS) {
-            return;
+        if let Some(dt) = gap.filter(|&dt| dt < SAMPLE_MS) {
+            // Only a recent lost ray with a known recovery can justify
+            // rechecking on the next frame instead of the next 10 ms sample.
+            if dt == 0 || !self.awaiting_return(now) {
+                return;
+            }
         }
         self.last_poll = Some(now);
         self.feed.poll(now, gap);
@@ -280,17 +359,28 @@ impl Observer {
             .onset
             .filter(|start| now.saturating_sub(*start) < FLASH_TICKS * TICK_MS)
             .unwrap_or(0);
-        let heartbeat = if signal == Signal::Ready || onset != 0 {
+        // This optional time is only a reason to defer an air click. Idle
+        // always has a zero epoch and zero start, never a valid target.
+        let reserve = self
+            .contact
+            .filter(|_| signal == Signal::Idle)
+            .and_then(|c| c.onset)
+            .filter(|start| now.saturating_sub(*start) < FLASH_TICKS * TICK_MS)
+            .unwrap_or(0);
+        let heartbeat = if signal == Signal::Ready || onset != 0 || reserve != 0 {
             100
         } else {
             4000
         };
-        if let Some((old, seq, stamp, old_onset, old_entry, old_smart)) = self.published {
+        if let Some((old, seq, stamp, old_onset, old_entry, old_smart, old_reserve)) =
+            self.published
+        {
             if !self.feed.due(now)
                 && old == signal
                 && old_onset == onset
                 && old_entry == entry
                 && old_smart == self.smart
+                && old_reserve == reserve
                 && seq == epoch
                 && now.checked_sub(stamp).is_some_and(|dt| dt < heartbeat)
             {
@@ -303,10 +393,13 @@ impl Observer {
         );
         use std::fmt::Write;
         let _ = write!(json, r#","entry":{},"smart":{}"#, entry, self.smart);
+        if reserve != 0 {
+            let _ = write!(json, r#","reserve":{reserve}"#);
+        }
         self.feed.append(&mut json);
         if settings::save(&json).is_ok() {
             self.feed.committed(now);
-            self.published = Some((signal, epoch, now, onset, entry, self.smart));
+            self.published = Some((signal, epoch, now, onset, entry, self.smart, reserve));
         }
     }
 }

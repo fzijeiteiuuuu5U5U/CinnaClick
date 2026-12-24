@@ -25,7 +25,8 @@ int main() {
         if(migrated.side[0].perfectHit!=bool(ph) || migrated.key!=52 ||
            GetPrivateProfileIntW(L"Left",L"FirstHit",99,ini.c_str())!=99)return 17;
     }
-    if(!p.journal) return 11;
+    if(!p.journal || !p.side[0].active) return 11;
+    p.side[0].active=false;
     if(p.limiter.cap()!=0 || p.limiter.maximum!=15)return 21;
     p.limiter={true,16};
     p.journal=false;
@@ -55,7 +56,7 @@ int main() {
        restored.duration.low!=3 || restored.duration.high!=7) return 15;
     if(q.journal) return 12;
     if(!q.side[0].perfectHit || q.side[0].anticipate || q.side[1].perfectHit) return 10;
-    if(q.side[0].slots!=34 || q.side[1].slots!=256 || !q.side[1].active || q.key!=52) return 5;
+    if(q.side[0].active || q.side[0].slots!=34 || q.side[1].slots!=256 || !q.side[1].active || q.key!=52) return 5;
     if(q.side[0].minCps!=12 || q.side[0].maxCps!=22 || q.side[1].minCps!=8 || q.side[1].maxCps!=8) return 6;
     q.side[0].slots=0;q.side[1].active=false;
     q.side[0].drag.enabled=false;

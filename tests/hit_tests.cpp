@@ -18,6 +18,14 @@ int main() {
     CHECK(HitSample::decode(lead,0,now+49).open(true));
     CHECK(!HitSample::decode(lead,0,now+50).open(true));
     CHECK(!HitSample::decode(lead,0,now).open(false));
+    std::uint64_t miss=0;
+    const auto idle=HitSample::parse(R"({"hit":0,"seq":0,"ms":123456,"start":0,"entry":0,"smart":0,"reserve":123056,"log":[123,1]})",nullptr,nullptr,nullptr,&miss);
+    CHECK(idle && miss==123056);
+    const auto lost=HitSample::timed(idle,0,0,now*1000,1000000,miss);
+    CHECK(lost.reserveUs==1060000 && !lost.timed() && !lost.open(true) && !lost.sequence && !lost.onsetMs);
+    CHECK(!HitSample::timed(idle,0,0,(now+100)*1000,1100000,miss).reserveUs);
+    CHECK(!HitSample::parse(R"({"hit":2,"seq":1,"ms":123456,"reserve":123056})"));
+    CHECK(!HitSample::parse(R"({"hit":0,"seq":0,"ms":123456,"reserve":123457})"));
     for(auto invalid:{"",R"({"hit":9,"seq":1,"ms":123456})",R"({"hit":2,"seq":0,"ms":123456})",
         R"({"hit":2,"seq":8192,"ms":123456})",R"({"hit":2,"seq":1,"ms":123456}!)",
         R"({"hit":1,"seq":2,"ms":-1})",R"({"hit":2,"seq":1,"ms":281474976710656})"})

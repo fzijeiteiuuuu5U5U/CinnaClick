@@ -32,10 +32,15 @@ public:
 
     // Reserve capacity for a potential opening while aiming in the air,
     // or for a known recovery. A priority click still obeys the hard cap.
-    bool allows(Time now,unsigned cap,bool air,Time recovery,bool anticipate=false,bool followUp=false) const {
+    bool allows(Time now,unsigned cap,bool air,Time recovery,bool anticipate=false,bool followUp=false,
+                bool protectDrag=false,bool undated=false) const {
         if(!cap)return true;
         const auto used=count(now);
         if(used>=cap)return false;
+        // With no precise clock, don't let an air burst or a still-tinted
+        // target exhaust the budget. Leave room for contact and recovery.
+        const bool pair=protectDrag && cap>=5;
+        if(pair && (air || undated) && used+2>=cap)return false;
         if(air && cap>1 && used+1>=cap)return false;
         // A full burst just before contact can otherwise leave no room
         // for the first recovery, even when the opening itself fits.
@@ -43,7 +48,10 @@ public:
            count(now+450000)+1+unsigned(air)>=cap)return false;
         if(!recovery)return true;
         if(now>=recovery-10000 && now<=recovery+10000)return true;
-        if(now<recovery && count(recovery)+1>=cap)return false;
+        if(now<recovery && count(recovery-10000)+1+unsigned(pair)>=cap)return false;
+        // Once the aligned click has gone out, keep the last slot for
+        // the first Ready indication instead of a late tinted repeat.
+        if(pair && now>recovery+10000 && used+1>=cap)return false;
         // A follow-up or a preparation can also crowd out the next
         // recovery when the ceiling is low. Allow for an early next flash.
         const Time next=recovery+450000;

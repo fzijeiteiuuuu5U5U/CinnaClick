@@ -17,6 +17,23 @@ int main() {
     CHECK(!limit.allows(2000,3,false,460000) && limit.allows(460000,3,false,460000));
     for(int i=0;i<100;++i)limit.record(2000000+i);
     CHECK(!limit.allows(2000100,40,false,0) && limit.count(3000099)==0);
+    // Recorded 11:52:42 burst, relative to the hurt event. The old policy
+    // spent all 16 slots by +412 ms and blocked +464, +515 and +541.
+    CpsLimiter trace;
+    const Time anchor=2000000;
+    for(Time ms:{-450,-425,-175,-149,-122,-96,-70,-42,-14,29,279,305,332,360})
+        trace.record(anchor+ms*1000);
+    CHECK(trace.count(anchor+360000)==14);
+    for(Time ms:{385,412,438})
+        CHECK(!trace.allows(anchor+ms*1000,16,false,0,true,false,true,true));
+    CHECK(!trace.allows(anchor+431500,16,false,anchor+460000,true,false,true));
+    CHECK(trace.allows(anchor+460000,16,false,anchor+460000,true,false,true));
+    trace.record(anchor+460000);
+    CHECK(!trace.allows(anchor+487000,16,false,anchor+460000,true,false,true));
+    CHECK(trace.allows(anchor+515000,16,false,0,true,true,true));
+    trace.record(anchor+515000);
+    CHECK(!trace.allows(anchor+541000,16,false,0,true,true,true));
+    CHECK(trace.count(anchor+541000)==16);
     ClickPolicy p;p.enabled=true;
     Settings cfg;cfg.minCps=cfg.maxCps=40;
     const auto run=[&](Time now,Context c,unsigned cap){
